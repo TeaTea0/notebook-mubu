@@ -1,0 +1,17 @@
+{
+  "name": "Mubu Note · 大纲笔记与树状结构图",
+  "short_name": "Mubu Note",
+  "description": "类幕布大纲笔记、树状结构图与 GitHub 私有仓库纯 Markdown 同步工具",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#060712",
+  "theme_color": "#0b0f20",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

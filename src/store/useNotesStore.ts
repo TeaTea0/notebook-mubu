@@ -5,6 +5,7 @@ import { createInitialSampleDocs } from '../core/sampleDocs';
 import type { DiagramThemeId, NoteDocument, OutlineNode, ViewMode } from '../core/types';
 
 const STORAGE_KEY = 'notebook_mubu_docs_v1';
+const DELETED_IDS_KEY = 'notebook_mubu_deleted_ids_v1';
 const MAX_HISTORY = 60;
 
 interface HistoryState {
@@ -26,8 +27,20 @@ function loadInitialDocs(): NoteDocument[] {
   return createInitialSampleDocs();
 }
 
+function loadDeletedIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DELETED_IDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as string[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export function useNotesStore() {
   const [docs, setDocs] = useState<NoteDocument[]>(() => loadInitialDocs());
+  const [deletedDocIds, setDeletedDocIds] = useState<string[]>(() => loadDeletedIds());
   const [activeDocId, setActiveDocId] = useState<string>(() => docs[0]?.id ?? '');
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
@@ -43,6 +56,14 @@ export function useNotesStore() {
       // Ignore storage quota errors gracefully
     }
   }, [docs]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(deletedDocIds));
+    } catch {
+      // Ignore storage quota errors gracefully
+    }
+  }, [deletedDocIds]);
 
   const activeDoc = useMemo(
     () => docs.find((d) => d.id === activeDocId) ?? docs[0] ?? null,
@@ -130,8 +151,69 @@ export function useNotesStore() {
     [activeDoc],
   );
 
+  const quickCapture = useCallback(
+    (rawText: string, target: 'inbox' | 'active'): string | null => {
+      const lines = rawText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      if (lines.length === 0) return null;
+
+      const newNodes = lines.map((line) => createNode(line));
+      const now = new Date().toISOString();
+
+      if (target === 'active' && activeDoc) {
+        const existingClean =
+          activeDoc.nodes.length === 1 &&
+          activeDoc.nodes[0].text.trim() === '' &&
+          activeDoc.nodes[0].children.length === 0
+            ? []
+            : activeDoc.nodes;
+        setDocs((prev) =>
+          prev.map((d) =>
+            d.id === activeDoc.id
+              ? { ...d, nodes: [...newNodes, ...existingClean], updatedAt: now }
+              : d,
+          ),
+        );
+        return activeDoc.id;
+      }
+
+      // Target: 灵感收件箱 (find existing or create)
+      const existingInbox = docs.find((d) => d.title === '灵感收件箱');
+      if (existingInbox) {
+        const existingClean =
+          existingInbox.nodes.length === 1 &&
+          existingInbox.nodes[0].text.trim() === '' &&
+          existingInbox.nodes[0].children.length === 0
+            ? []
+            : existingInbox.nodes;
+        setDocs((prev) =>
+          prev.map((d) =>
+            d.id === existingInbox.id
+              ? { ...d, nodes: [...newNodes, ...existingClean], updatedAt: now }
+              : d,
+          ),
+        );
+        return existingInbox.id;
+      }
+
+      const inboxDoc: NoteDocument = {
+        id: generateId('doc'),
+        title: '灵感收件箱',
+        createdAt: now,
+        updatedAt: now,
+        nodes: newNodes,
+      };
+      setDocs((prev) => [inboxDoc, ...prev]);
+      return inboxDoc.id;
+    },
+    [activeDoc, docs],
+  );
+
   const deleteDocument = useCallback(
     (id: string) => {
+      setDeletedDocIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
       setDocs((prev) => {
         const remaining = prev.filter((d) => d.id !== id);
         if (remaining.length === 0) {
@@ -190,6 +272,19 @@ export function useNotesStore() {
       );
     },
     [activeDoc],
+  );
+
+  const applySyncedDocs = useCallback(
+    (syncedDocs: NoteDocument[], remainingDeletedIds: string[]) => {
+      setDeletedDocIds(remainingDeletedIds);
+      if (syncedDocs.length === 0) return;
+
+      setDocs(syncedDocs);
+      setActiveDocId((curr) =>
+        syncedDocs.some((d) => d.id === curr) ? curr : syncedDocs[0].id,
+      );
+    },
+    [],
   );
 
   const canUndo = activeDoc ? (historyByDoc[activeDoc.id]?.past.length ?? 0) > 0 : false;
@@ -252,6 +347,7 @@ export function useNotesStore() {
 
   return {
     docs,
+    deletedDocIds,
     activeDoc,
     focusNodeId,
     focusedNode,
@@ -266,9 +362,11 @@ export function useNotesStore() {
     setDiagramTheme,
     createDocument,
     importMarkdownBatch,
+    quickCapture,
     deleteDocument,
     renameDocument,
     updateActiveNodes,
+    applySyncedDocs,
     undo,
     redo,
   };

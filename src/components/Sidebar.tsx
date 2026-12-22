@@ -1,15 +1,21 @@
-import { FileText, FileUp, Network, Plus, Search, Trash2 } from 'lucide-react';
+import { Cloud, CloudOff, FileText, FileUp, Network, Plus, Search, Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { countOutlineNodes } from '../core/markdown';
 import type { NoteDocument, OutlineNode } from '../core/types';
+import type { SyncUiStatus } from '../store/useGitHubSync';
 
 interface SidebarProps {
   docs: NoteDocument[];
   activeDocId: string;
+  syncStatus: SyncUiStatus;
+  syncRepoLabel?: string;
+  isMobileDrawer?: boolean;
   onSelectDoc: (id: string) => void;
   onCreateDoc: () => void;
   onDeleteDoc: (id: string) => void;
   onOpenImport: () => void;
+  onOpenSync: () => void;
+  onCloseMobile?: () => void;
 }
 
 function nodeMatchesQuery(nodes: OutlineNode[], query: string): boolean {
@@ -33,10 +39,15 @@ function formatShortTime(iso: string): string {
 export function Sidebar({
   docs,
   activeDocId,
+  syncStatus,
+  syncRepoLabel,
+  isMobileDrawer = false,
   onSelectDoc,
   onCreateDoc,
   onDeleteDoc,
   onOpenImport,
+  onOpenSync,
+  onCloseMobile,
 }: SidebarProps) {
   const [query, setQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -48,6 +59,8 @@ export function Sidebar({
       (doc) => doc.title.toLowerCase().includes(q) || nodeMatchesQuery(doc.nodes, q),
     );
   }, [docs, query]);
+
+  const isSyncedOrConnected = syncStatus !== 'unconfigured';
 
   return (
     /* Solid opaque neutral sidebar -- intentionally isolated from workspace themes */
@@ -63,13 +76,25 @@ export function Sidebar({
             <div className="text-[11px] text-zinc-500">大纲笔记目录</div>
           </div>
         </div>
+        {isMobileDrawer && onCloseMobile && (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       {/* Primary actions */}
       <div className="grid grid-cols-2 gap-2 px-3 pb-3">
         <button
           type="button"
-          onClick={onCreateDoc}
+          onClick={() => {
+            onCreateDoc();
+            onCloseMobile?.();
+          }}
           className="flex items-center justify-center gap-1.5 rounded-lg bg-zinc-100 px-2.5 py-2 text-xs font-semibold text-zinc-900 transition hover:bg-white active:scale-[0.99]"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -77,7 +102,10 @@ export function Sidebar({
         </button>
         <button
           type="button"
-          onClick={onOpenImport}
+          onClick={() => {
+            onCloseMobile?.();
+            onOpenImport();
+          }}
           className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-zinc-600 hover:bg-zinc-800 hover:text-white"
         >
           <FileUp className="h-3.5 w-3.5" />
@@ -114,6 +142,7 @@ export function Sidebar({
                 onClick={() => {
                   setConfirmDeleteId(null);
                   onSelectDoc(doc.id);
+                  onCloseMobile?.();
                 }}
                 className={`group relative flex cursor-pointer items-start justify-between rounded-lg px-2.5 py-2 transition ${
                   isActive
@@ -176,10 +205,29 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Footer */}
-      <div className="border-t border-zinc-800 px-4 py-2.5 text-[11px] text-zinc-500">
-        本地自动保存 · 支持拖入 .md 文件
-      </div>
+      {/* Footer: clickable GitHub Sync entry */}
+      <button
+        type="button"
+        onClick={() => {
+          onCloseMobile?.();
+          onOpenSync();
+        }}
+        className="flex items-center justify-between border-t border-zinc-800 px-4 py-2.5 text-left text-[11px] text-zinc-400 transition hover:bg-zinc-800/70 hover:text-zinc-100"
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          {isSyncedOrConnected ? (
+            <Cloud className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+          ) : (
+            <CloudOff className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+          )}
+          <span className="truncate">
+            {isSyncedOrConnected && syncRepoLabel
+              ? syncRepoLabel
+              : '配置 GitHub 私有仓库同步'}
+          </span>
+        </span>
+        <span className="shrink-0 text-zinc-500">设置</span>
+      </button>
     </aside>
   );
 }

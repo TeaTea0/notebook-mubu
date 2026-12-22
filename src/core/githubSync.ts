@@ -1,0 +1,582 @@
+import { generateId, parseMarkdownDocument, serializeMarkdownDocument } from './markdown';
+import type { NoteDocument } from './types';
+
+export interface GitHubSyncConfig {
+  owner: string;
+  repo: string;
+  branch: string;
+  folder: string;
+  token: string;
+  autoSync: boolean;
+}
+
+export interface SyncFileMeta {
+  path: string;
+  sha: string;
+  lastSyncedContent: string;
+}
+
+export type SyncMetadataMap = Record<string, SyncFileMeta>;
+
+export interface SyncSummary {
+  pulled: number;
+  pushed: number;
+  deletedRemote: number;
+  conflicts: number;
+  skipped: number;
+  syncedAt: string;
+}
+
+export interface SyncRunResult {
+  docs: NoteDocument[];
+  metadata: SyncMetadataMap;
+  remainingDeletedIds: string[];
+  summary: SyncSummary;
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  message: string;
+  defaultBranch?: string;
+  isPrivate?: boolean;
+  fullName?: string;
+}
+
+export class GitHubApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'GitHubApiError';
+    this.status = status;
+  }
+}
+
+export function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export function base64ToUtf8(base64: string): string {
+  const cleaned = base64.replace(/\s+/g, '');
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+export function normalizeFolder(folder: string): string {
+  return folder.trim().replace(/^\/+|\/+$/g, '') || 'notes';
+}
+
+export function buildRemoteFilePath(folder: string, doc: NoteDocument): string {
+  const cleanFolder = normalizeFolder(folder);
+  const safeTitle = (doc.title || 'untitled')
+    .trim()
+    .replace(/[\\/:*?"<>|#%]+/g, '-')
+    .replace(/\s+/g, '-')
+    .slice(0, 36);
+  const shortId = doc.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(-12) || 'note';
+  return `${cleanFolder}/${safeTitle || 'note'}--${shortId}.md`;
+}
+
+function encodeGitHubPath(path: string): string {
+  return path
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
+
+function buildHeaders(token: string): Record<string, string> {
+  return {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token.trim()}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+    'Content-Type': 'application/json',
+  };
+}
+
+function formatGitHubError(status: number, fallbackMessage?: string): string {
+  if (status === 401) return 'Token 无效或已过期，请检查 Fine-grained Token';
+  if (status === 403) return '权限不足：请确认 Token 已授予该仓库 Contents 读写权限';
+  if (status === 404) return '仓库或路径不存在，请检查用户名、仓库名及 Token 授权范围';
+  if (status === 409) return '远端文件已被另一端修改，触发冲突保护';
+  return fallbackMessage || `GitHub 接口请求失败（HTTP ${status}）`;
+}
+
+export async function testGitHubConnection(
+  config: GitHubSyncConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ConnectionTestResult> {
+  const owner = config.owner.trim();
+  const repo = config.repo.trim();
+  const token = config.token.trim();
+
+  if (!owner || !repo || !token) {
+    return { ok: false, message: '请先填写 GitHub 用户名、仓库名和 Token' };
+  }
+
+  if (owner.includes('@')) {
+    return {
+      ok: false,
+      message: '第一栏请填写 GitHub 用户名（如地址栏 github.com/后面的名字），不能填邮箱',
+    };
+  }
+
+  try {
+    const res = await fetchImpl(
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+      { headers: buildHeaders(token) },
+    );
+
+    if (!res.ok) {
+      return { ok: false, message: formatGitHubError(res.status) };
+    }
+
+    const data = (await res.json()) as {
+      full_name?: string;
+      default_branch?: string;
+      private?: boolean;
+      permissions?: { push?: boolean };
+    };
+
+    if (data.permissions && data.permissions.push === false) {
+      return { ok: false, message: '当前 Token 仅有只读权限，请将 Contents 设为 Read and write' };
+    }
+
+    return {
+      ok: true,
+      message: `连接成功：${data.full_name ?? `${owner}/${repo}`}（${data.private ? '私有仓库' : '公开仓库'}）`,
+      defaultBranch: data.default_branch || 'main',
+      isPrivate: Boolean(data.private),
+      fullName: data.full_name,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '网络连接失败';
+    return { ok: false, message: `无法连接 GitHub（请检查网络环境）：${msg}` };
+  }
+}
+
+interface RemoteFileEntry {
+  name: string;
+  path: string;
+  sha: string;
+  type: string;
+}
+
+async function listRemoteMarkdownFiles(
+  config: GitHubSyncConfig,
+  fetchImpl: typeof fetch,
+): Promise<RemoteFileEntry[]> {
+  const owner = encodeURIComponent(config.owner.trim());
+  const repo = encodeURIComponent(config.repo.trim());
+  const folder = encodeGitHubPath(normalizeFolder(config.folder));
+  const branch = encodeURIComponent(config.branch.trim() || 'main');
+
+  const res = await fetchImpl(
+    `https://api.github.com/repos/${owner}/${repo}/contents/${folder}?ref=${branch}`,
+    { headers: buildHeaders(config.token) },
+  );
+
+  // Brand-new repository without notes/ folder yet
+  if (res.status === 404) {
+    return [];
+  }
+
+  if (!res.ok) {
+    throw new GitHubApiError(res.status, formatGitHubError(res.status));
+  }
+
+  const data = (await res.json()) as unknown;
+  if (!Array.isArray(data)) return [];
+
+  return (data as RemoteFileEntry[]).filter(
+    (item) => item.type === 'file' && item.name.toLowerCase().endsWith('.md'),
+  );
+}
+
+async function fetchRemoteFileContent(
+  config: GitHubSyncConfig,
+  path: string,
+  fetchImpl: typeof fetch,
+): Promise<{ content: string; sha: string }> {
+  const owner = encodeURIComponent(config.owner.trim());
+  const repo = encodeURIComponent(config.repo.trim());
+  const branch = encodeURIComponent(config.branch.trim() || 'main');
+
+  const res = await fetchImpl(
+    `https://api.github.com/repos/${owner}/${repo}/contents/${encodeGitHubPath(path)}?ref=${branch}`,
+    { headers: buildHeaders(config.token) },
+  );
+
+  if (!res.ok) {
+    throw new GitHubApiError(res.status, formatGitHubError(res.status));
+  }
+
+  const data = (await res.json()) as { content?: string; sha: string };
+  return {
+    content: data.content ? base64ToUtf8(data.content) : '',
+    sha: data.sha,
+  };
+}
+
+async function putRemoteFile(
+  config: GitHubSyncConfig,
+  path: string,
+  content: string,
+  message: string,
+  sha: string | undefined,
+  fetchImpl: typeof fetch,
+): Promise<{ sha: string; path: string }> {
+  const owner = encodeURIComponent(config.owner.trim());
+  const repo = encodeURIComponent(config.repo.trim());
+
+  const body: Record<string, string> = {
+    message,
+    content: utf8ToBase64(content),
+    branch: config.branch.trim() || 'main',
+  };
+  if (sha) {
+    body.sha = sha;
+  }
+
+  const res = await fetchImpl(
+    `https://api.github.com/repos/${owner}/${repo}/contents/${encodeGitHubPath(path)}`,
+    {
+      method: 'PUT',
+      headers: buildHeaders(config.token),
+      body: JSON.stringify(body),
+    },
+  );
+
+  if (!res.ok) {
+    throw new GitHubApiError(res.status, formatGitHubError(res.status));
+  }
+
+  const data = (await res.json()) as { content: { sha: string; path: string } };
+  return { sha: data.content.sha, path: data.content.path };
+}
+
+async function deleteRemoteFile(
+  config: GitHubSyncConfig,
+  path: string,
+  sha: string,
+  message: string,
+  fetchImpl: typeof fetch,
+): Promise<void> {
+  const owner = encodeURIComponent(config.owner.trim());
+  const repo = encodeURIComponent(config.repo.trim());
+
+  const res = await fetchImpl(
+    `https://api.github.com/repos/${owner}/${repo}/contents/${encodeGitHubPath(path)}`,
+    {
+      method: 'DELETE',
+      headers: buildHeaders(config.token),
+      body: JSON.stringify({
+        message,
+        sha,
+        branch: config.branch.trim() || 'main',
+      }),
+    },
+  );
+
+  if (!res.ok && res.status !== 404) {
+    throw new GitHubApiError(res.status, formatGitHubError(res.status));
+  }
+}
+
+function formatConflictStamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getMonth() + 1}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export async function syncNotesWithGitHub(params: {
+  config: GitHubSyncConfig;
+  localDocs: NoteDocument[];
+  metadata: SyncMetadataMap;
+  deletedDocIds?: string[];
+  fetchImpl?: typeof fetch;
+}): Promise<SyncRunResult> {
+  const {
+    config,
+    localDocs,
+    metadata,
+    deletedDocIds = [],
+    fetchImpl = fetch,
+  } = params;
+
+  const remoteEntries = await listRemoteMarkdownFiles(config, fetchImpl);
+  const remoteByPath = new Map(remoteEntries.map((entry) => [entry.path, entry]));
+
+  const nextMetadata: SyncMetadataMap = { ...metadata };
+  const docsById = new Map<string, NoteDocument>(localDocs.map((d) => [d.id, d]));
+  const handledRemotePaths = new Set<string>();
+  const deletedSet = new Set(deletedDocIds);
+  const remainingDeletedIds: string[] = [];
+
+  const summary: SyncSummary = {
+    pulled: 0,
+    pushed: 0,
+    deletedRemote: 0,
+    conflicts: 0,
+    skipped: 0,
+    syncedAt: new Date().toISOString(),
+  };
+
+  // 1. Process explicit local deletions safely (never delete if remote changed!)
+  for (const deletedId of deletedSet) {
+    const meta = nextMetadata[deletedId];
+    if (!meta) continue;
+    const remoteEntry = remoteByPath.get(meta.path);
+    if (!remoteEntry) {
+      delete nextMetadata[deletedId];
+      continue;
+    }
+
+    if (remoteEntry.sha === meta.sha) {
+      await deleteRemoteFile(
+        config,
+        meta.path,
+        remoteEntry.sha,
+        `delete: remove note ${deletedId}`,
+        fetchImpl,
+      );
+      handledRemotePaths.add(meta.path);
+      delete nextMetadata[deletedId];
+      summary.deletedRemote += 1;
+    } else {
+      // Remote was modified on another device -> restore it instead of deleting!
+      const remoteFile = await fetchRemoteFileContent(config, remoteEntry.path, fetchImpl);
+      const restored = parseMarkdownDocument(remoteFile.content, deletedId);
+      docsById.set(restored.id, restored);
+      nextMetadata[restored.id] = {
+        path: remoteEntry.path,
+        sha: remoteFile.sha,
+        lastSyncedContent: remoteFile.content,
+      };
+      handledRemotePaths.add(remoteEntry.path);
+      summary.pulled += 1;
+    }
+  }
+
+  // 2. Process all local documents
+  const conflictCopies: NoteDocument[] = [];
+
+  for (const localDoc of localDocs) {
+    const meta = nextMetadata[localDoc.id];
+    const localSerialized = serializeMarkdownDocument(localDoc);
+    const knownPath = meta?.path;
+    const remoteEntry = knownPath ? remoteByPath.get(knownPath) : undefined;
+
+    if (remoteEntry) {
+      handledRemotePaths.add(remoteEntry.path);
+      const localDirty = !meta || localSerialized !== meta.lastSyncedContent;
+      const remoteChanged = !meta || remoteEntry.sha !== meta.sha;
+
+      if (!localDirty && !remoteChanged) {
+        summary.skipped += 1;
+        continue;
+      }
+
+      if (localDirty && !remoteChanged) {
+        try {
+          const putRes = await putRemoteFile(
+            config,
+            remoteEntry.path,
+            localSerialized,
+            `sync: update ${localDoc.title || localDoc.id}`,
+            remoteEntry.sha,
+            fetchImpl,
+          );
+          nextMetadata[localDoc.id] = {
+            path: putRes.path,
+            sha: putRes.sha,
+            lastSyncedContent: localSerialized,
+          };
+          summary.pushed += 1;
+          continue;
+        } catch (err) {
+          // If 409 race occurred, fall through to safe conflict handling below
+          if (!(err instanceof GitHubApiError && err.status === 409)) {
+            throw err;
+          }
+        }
+      }
+
+      if (!localDirty && remoteChanged) {
+        const remoteFile = await fetchRemoteFileContent(config, remoteEntry.path, fetchImpl);
+        const parsed = parseMarkdownDocument(remoteFile.content, localDoc.id);
+        docsById.set(localDoc.id, { ...parsed, id: localDoc.id });
+        nextMetadata[localDoc.id] = {
+          path: remoteEntry.path,
+          sha: remoteFile.sha,
+          lastSyncedContent: remoteFile.content,
+        };
+        summary.pulled += 1;
+        continue;
+      }
+
+      // Both local and remote changed -> SAFE CONFLICT COPY (never silently overwrite!)
+      const remoteFile = await fetchRemoteFileContent(config, remoteEntry.path, fetchImpl);
+      if (remoteFile.content.trim() === localSerialized.trim()) {
+        nextMetadata[localDoc.id] = {
+          path: remoteEntry.path,
+          sha: remoteFile.sha,
+          lastSyncedContent: localSerialized,
+        };
+        summary.skipped += 1;
+        continue;
+      }
+
+      const remoteDoc = parseMarkdownDocument(remoteFile.content, localDoc.id);
+      docsById.set(localDoc.id, { ...remoteDoc, id: localDoc.id });
+      nextMetadata[localDoc.id] = {
+        path: remoteEntry.path,
+        sha: remoteFile.sha,
+        lastSyncedContent: remoteFile.content,
+      };
+
+      const conflictId = generateId('doc');
+      const now = new Date();
+      const conflictDoc: NoteDocument = {
+        ...localDoc,
+        id: conflictId,
+        title: `${localDoc.title || '未命名笔记'}（冲突副本 ${formatConflictStamp(now)}）`,
+        updatedAt: now.toISOString(),
+      };
+      const conflictContent = serializeMarkdownDocument(conflictDoc);
+      const conflictPath = buildRemoteFilePath(config.folder, conflictDoc);
+      const putConflict = await putRemoteFile(
+        config,
+        conflictPath,
+        conflictContent,
+        `conflict: preserve local copy of ${localDoc.title || localDoc.id}`,
+        undefined,
+        fetchImpl,
+      );
+      conflictCopies.push(conflictDoc);
+      nextMetadata[conflictId] = {
+        path: putConflict.path,
+        sha: putConflict.sha,
+        lastSyncedContent: conflictContent,
+      };
+      summary.conflicts += 1;
+      continue;
+    }
+
+    // Previously synced file was deleted remotely while local stayed clean -> remove locally?
+    // To stay extra conservative, if local was edited we re-push; if clean we still push only if never synced before.
+    if (meta && localSerialized === meta.lastSyncedContent) {
+      // Remote deleted it cleanly on another device -> drop local copy & metadata
+      docsById.delete(localDoc.id);
+      delete nextMetadata[localDoc.id];
+      summary.pulled += 1;
+      continue;
+    }
+
+    // Brand-new local doc (or locally modified after remote deletion) -> push to GitHub
+    const targetPath = knownPath ?? buildRemoteFilePath(config.folder, localDoc);
+    const putRes = await putRemoteFile(
+      config,
+      targetPath,
+      localSerialized,
+      `sync: add ${localDoc.title || localDoc.id}`,
+      undefined,
+      fetchImpl,
+    );
+    handledRemotePaths.add(putRes.path);
+    nextMetadata[localDoc.id] = {
+      path: putRes.path,
+      sha: putRes.sha,
+      lastSyncedContent: localSerialized,
+    };
+    summary.pushed += 1;
+  }
+
+  // 3. Pull any remaining unhandled remote files (created on another device or GitHub Web)
+  for (const entry of remoteEntries) {
+    if (handledRemotePaths.has(entry.path)) continue;
+
+    const remoteFile = await fetchRemoteFileContent(config, entry.path, fetchImpl);
+    const fallbackId = entry.name.replace(/\.md$/i, '');
+    const parsed = parseMarkdownDocument(remoteFile.content, fallbackId);
+    if (parsed.title === '未命名笔记') {
+      parsed.title = entry.name.replace(/\.md$/i, '');
+    }
+
+    // Avoid overwriting an existing unsynced local doc with same id
+    const existingLocal = docsById.get(parsed.id);
+    if (existingLocal) {
+      const existingSerialized = serializeMarkdownDocument(existingLocal);
+      if (existingSerialized.trim() === remoteFile.content.trim()) {
+        nextMetadata[parsed.id] = {
+          path: entry.path,
+          sha: remoteFile.sha,
+          lastSyncedContent: remoteFile.content,
+        };
+        summary.skipped += 1;
+        continue;
+      }
+
+      // Preserve local copy as conflict copy and take remote under original id
+      const conflictId = generateId('doc');
+      const now = new Date();
+      const conflictDoc: NoteDocument = {
+        ...existingLocal,
+        id: conflictId,
+        title: `${existingLocal.title || '未命名笔记'}（冲突副本 ${formatConflictStamp(now)}）`,
+        updatedAt: now.toISOString(),
+      };
+      const conflictContent = serializeMarkdownDocument(conflictDoc);
+      const conflictPath = buildRemoteFilePath(config.folder, conflictDoc);
+      const putConflict = await putRemoteFile(
+        config,
+        conflictPath,
+        conflictContent,
+        `conflict: preserve local copy of ${existingLocal.title || existingLocal.id}`,
+        undefined,
+        fetchImpl,
+      );
+      conflictCopies.push(conflictDoc);
+      nextMetadata[conflictId] = {
+        path: putConflict.path,
+        sha: putConflict.sha,
+        lastSyncedContent: conflictContent,
+      };
+      docsById.set(parsed.id, parsed);
+      nextMetadata[parsed.id] = {
+        path: entry.path,
+        sha: remoteFile.sha,
+        lastSyncedContent: remoteFile.content,
+      };
+      summary.conflicts += 1;
+      continue;
+    }
+
+    docsById.set(parsed.id, parsed);
+    nextMetadata[parsed.id] = {
+      path: entry.path,
+      sha: remoteFile.sha,
+      lastSyncedContent: remoteFile.content,
+    };
+    summary.pulled += 1;
+  }
+
+  const finalDocs = [...conflictCopies, ...Array.from(docsById.values())].sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+  );
+
+  return {
+    docs: finalDocs,
+    metadata: nextMetadata,
+    remainingDeletedIds,
+    summary,
+  };
+}

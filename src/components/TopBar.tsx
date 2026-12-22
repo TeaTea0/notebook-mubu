@@ -1,5 +1,9 @@
 import {
+  AlertCircle,
+  AlertTriangle,
   ChevronRight,
+  Cloud,
+  CloudOff,
   Columns2,
   Download,
   FileUp,
@@ -7,10 +11,12 @@ import {
   Network,
   PanelLeft,
   Redo2,
+  RefreshCw,
   Undo2,
 } from 'lucide-react';
 import { DIAGRAM_THEMES } from '../core/treeLayout';
 import type { DiagramThemeId, OutlineNode, ViewMode } from '../core/types';
+import type { SyncUiStatus } from '../store/useGitHubSync';
 
 interface TopBarProps {
   docTitle: string;
@@ -18,6 +24,7 @@ interface TopBarProps {
   sidebarOpen: boolean;
   viewMode: ViewMode;
   theme: DiagramThemeId;
+  syncStatus: SyncUiStatus;
   canUndo: boolean;
   canRedo: boolean;
   onToggleSidebar: () => void;
@@ -26,6 +33,7 @@ interface TopBarProps {
   onChangeTheme: (theme: DiagramThemeId) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onOpenSync: () => void;
   onOpenImport: () => void;
   onOpenExport: () => void;
 }
@@ -38,12 +46,30 @@ const VIEW_MODES: Array<{ id: ViewMode; label: string; icon: typeof ListTree }> 
 
 const THEME_LIST: DiagramThemeId[] = ['fireflies-dusk', 'ocean', 'paper', 'minimal'];
 
+function getSyncDisplay(status: SyncUiStatus) {
+  switch (status) {
+    case 'syncing':
+      return { label: '同步中', icon: RefreshCw, spin: true, tone: 'accent' as const };
+    case 'synced':
+      return { label: '已同步', icon: Cloud, spin: false, tone: 'ok' as const };
+    case 'conflict':
+      return { label: '有冲突', icon: AlertTriangle, spin: false, tone: 'warn' as const };
+    case 'error':
+      return { label: '同步异常', icon: AlertCircle, spin: false, tone: 'error' as const };
+    case 'idle':
+      return { label: '已连接', icon: Cloud, spin: false, tone: 'neutral' as const };
+    default:
+      return { label: '云同步', icon: CloudOff, spin: false, tone: 'neutral' as const };
+  }
+}
+
 export function TopBar({
   docTitle,
   breadcrumbPath,
   sidebarOpen,
   viewMode,
   theme,
+  syncStatus,
   canUndo,
   canRedo,
   onToggleSidebar,
@@ -52,11 +78,14 @@ export function TopBar({
   onChangeTheme,
   onUndo,
   onRedo,
+  onOpenSync,
   onOpenImport,
   onOpenExport,
 }: TopBarProps) {
   const isDusk = theme === 'fireflies-dusk';
   const isPaper = theme === 'paper';
+  const syncMeta = getSyncDisplay(syncStatus);
+  const SyncIcon = syncMeta.icon;
 
   const headerClasses = isDusk
     ? 'dusk-glass border-b text-[#f1f5f4]'
@@ -76,10 +105,23 @@ export function TopBar({
     ? 'text-[#bcc6ce] hover:text-[#f1f5f4]'
     : 'text-stone-500 hover:text-stone-900';
 
+  const syncBtnTone =
+    syncMeta.tone === 'warn'
+      ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+      : syncMeta.tone === 'error'
+        ? 'border-rose-400/40 bg-rose-500/15 text-rose-300'
+        : syncMeta.tone === 'ok'
+          ? isDusk
+            ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-300'
+            : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+          : isDusk
+            ? 'border-white/12 bg-white/6 text-[#f1f5f4] hover:border-[#ffd966]/40 hover:bg-[#ffd966]/10 hover:text-[#ffd966]'
+            : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300 hover:bg-stone-50';
+
   return (
-    <header className={`flex h-13 shrink-0 items-center justify-between gap-2 px-4 ${headerClasses}`}>
+    <header className={`flex h-13 shrink-0 items-center justify-between gap-2 px-3 sm:px-4 ${headerClasses}`}>
       {/* Left: Sidebar toggle + Breadcrumb */}
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
         <button
           type="button"
           onClick={onToggleSidebar}
@@ -97,7 +139,7 @@ export function TopBar({
           <button
             type="button"
             onClick={() => onSelectBreadcrumb(null)}
-            className={`max-w-[160px] truncate rounded px-1.5 py-1 transition ${
+            className={`max-w-[140px] truncate rounded px-1.5 py-1 transition sm:max-w-[170px] ${
               breadcrumbPath.length === 0
                 ? isDusk
                   ? 'font-medium text-[#f1f5f4]'
@@ -113,14 +155,14 @@ export function TopBar({
           {breadcrumbPath.map((node, idx) => {
             const isLast = idx === breadcrumbPath.length - 1;
             return (
-              <div key={node.id} className="flex min-w-0 items-center gap-1">
+              <div key={node.id} className="hidden min-w-0 items-center gap-1 sm:flex">
                 <ChevronRight
                   className={`h-3.5 w-3.5 shrink-0 ${isDusk ? 'text-white/25' : 'text-stone-300'}`}
                 />
                 <button
                   type="button"
                   onClick={() => onSelectBreadcrumb(node.id)}
-                  className={`max-w-[140px] truncate rounded px-1.5 py-1 transition ${
+                  className={`max-w-[130px] truncate rounded px-1.5 py-1 transition ${
                     isLast
                       ? isDusk
                         ? 'bg-[#ffd966]/14 font-medium text-[#ffd966] ring-1 ring-[#ffd966]/30'
@@ -138,8 +180,8 @@ export function TopBar({
         </nav>
       </div>
 
-      {/* Center: View mode + Theme switcher (applies to both Outline & Diagram) */}
-      <div className="flex shrink-0 items-center gap-2">
+      {/* Center: View mode (desktop) + Theme switcher */}
+      <div className="hidden shrink-0 items-center gap-2 md:flex">
         <div className={`flex items-center rounded-lg p-0.5 ${pillGroupClasses}`}>
           {VIEW_MODES.map(({ id, label, icon: Icon }) => (
             <button
@@ -151,7 +193,7 @@ export function TopBar({
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{label}</span>
+              <span>{label}</span>
             </button>
           ))}
         </div>
@@ -172,14 +214,14 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Right: Undo/Redo + Import + Export */}
+      {/* Right: Undo/Redo + Sync + Import + Export */}
       <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
           onClick={onUndo}
           disabled={!canUndo}
           title="撤销（Cmd+Z）"
-          className={`flex h-8 w-8 items-center justify-center rounded-lg transition disabled:cursor-not-allowed disabled:opacity-30 ${
+          className={`hidden h-8 w-8 items-center justify-center rounded-lg transition disabled:cursor-not-allowed disabled:opacity-30 sm:flex ${
             isDusk
               ? 'text-[#bcc6ce] hover:bg-white/8 hover:text-[#f1f5f4]'
               : 'text-stone-500 hover:bg-stone-100 hover:text-stone-900'
@@ -192,7 +234,7 @@ export function TopBar({
           onClick={onRedo}
           disabled={!canRedo}
           title="重做（Cmd+Shift+Z）"
-          className={`flex h-8 w-8 items-center justify-center rounded-lg transition disabled:cursor-not-allowed disabled:opacity-30 ${
+          className={`hidden h-8 w-8 items-center justify-center rounded-lg transition disabled:cursor-not-allowed disabled:opacity-30 sm:flex ${
             isDusk
               ? 'text-[#bcc6ce] hover:bg-white/8 hover:text-[#f1f5f4]'
               : 'text-stone-500 hover:bg-stone-100 hover:text-stone-900'
@@ -201,12 +243,21 @@ export function TopBar({
           <Redo2 className="h-4 w-4" />
         </button>
 
-        <div className={`mx-1 h-4 w-px ${isDusk ? 'bg-white/12' : 'bg-stone-200'}`} />
+        <button
+          type="button"
+          onClick={onOpenSync}
+          title="GitHub 私有仓库同步设置"
+          className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${syncBtnTone}`}
+        >
+          <SyncIcon className={`h-3.5 w-3.5 ${syncMeta.spin ? 'animate-spin' : ''}`} />
+          <span className="hidden sm:inline">{syncMeta.label}</span>
+        </button>
 
         <button
           type="button"
           onClick={onOpenImport}
-          className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+          title="导入 Markdown"
+          className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition md:flex ${
             isDusk
               ? 'border-white/12 bg-white/6 text-[#f1f5f4] hover:border-[#ffd966]/40 hover:bg-[#ffd966]/10 hover:text-[#ffd966]'
               : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300 hover:bg-stone-50'
@@ -219,7 +270,7 @@ export function TopBar({
         <button
           type="button"
           onClick={onOpenExport}
-          className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-xs transition active:scale-[0.99] ${
+          className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold shadow-xs transition active:scale-[0.99] sm:px-3 ${
             isDusk
               ? 'bg-[#ffd966] text-[#0b0f20] hover:bg-[#ffe38a]'
               : theme === 'paper'
@@ -230,7 +281,7 @@ export function TopBar({
           }`}
         >
           <Download className="h-3.5 w-3.5" />
-          导出
+          <span className="hidden sm:inline">导出</span>
         </button>
       </div>
     </header>

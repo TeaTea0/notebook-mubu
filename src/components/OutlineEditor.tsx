@@ -608,8 +608,8 @@ export function OutlineEditor({
         </div>
       </div>
 
-      {/* Subtle footer */}
-      <div className={`flex shrink-0 items-center justify-between px-5 py-2 text-[11px] ${palette.footerBar}`}>
+      {/* Subtle keyboard shortcut footer (desktop only) */}
+      <div className={`hidden shrink-0 items-center justify-between px-5 py-2 text-[11px] md:flex ${palette.footerBar}`}>
         <span>Enter 换行 · Tab / Shift+Tab 缩进 · 点击圆点聚焦子树 · 拖拽手柄调序</span>
         <span className="hidden sm:inline">{visibleFlat.length} 个可见节点</span>
       </div>

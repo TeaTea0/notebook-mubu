@@ -1,17 +1,39 @@
-import { FileUp } from 'lucide-react';
-import { useState } from 'react';
+import { Cloud, FileUp, ListTree, Network, Zap } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { ExportModal } from './components/ExportModal';
 import { FirefliesDuskBg } from './components/FirefliesDuskBg';
 import { ImportModal } from './components/ImportModal';
+import { MobileQuickCapture } from './components/MobileQuickCapture';
 import { OutlineEditor } from './components/OutlineEditor';
 import { Sidebar } from './components/Sidebar';
+import { SyncModal } from './components/SyncModal';
 import { TopBar } from './components/TopBar';
 import { TreeDiagramView } from './components/TreeDiagramView';
+import { useGitHubSync } from './store/useGitHubSync';
 import { useNotesStore } from './store/useNotesStore';
+
+type MobileTab = 'capture' | 'outline' | 'diagram';
+
+function useIsMobileViewport() {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false,
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    setIsMobile(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  return isMobile;
+}
 
 export function App() {
   const {
     docs,
+    deletedDocIds,
     activeDoc,
     focusNodeId,
     focusedNode,
@@ -26,16 +48,28 @@ export function App() {
     setDiagramTheme,
     createDocument,
     importMarkdownBatch,
+    quickCapture,
     deleteDocument,
     renameDocument,
     updateActiveNodes,
+    applySyncedDocs,
     undo,
     redo,
   } = useNotesStore();
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const sync = useGitHubSync({
+    docs,
+    deletedDocIds,
+    onApplySynced: applySyncedDocs,
+  });
+
+  const isMobile = useIsMobileViewport();
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<MobileTab>('capture');
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
   const [windowFileDrag, setWindowFileDrag] = useState(false);
 
   if (!activeDoc) return null;
@@ -43,6 +77,11 @@ export function App() {
   const isDusk = diagramTheme === 'fireflies-dusk';
   const diagramTitle = focusedNode ? focusedNode.text || activeDoc.title : activeDoc.title;
   const diagramNodes = focusedNode ? focusedNode.children : activeDoc.nodes;
+  const inboxDoc = docs.find((d) => d.title === '灵感收件箱') ?? null;
+  const syncRepoLabel =
+    sync.config.owner && sync.config.repo
+      ? `${sync.config.owner}/${sync.config.repo}`
+      : undefined;
 
   const handleWindowDragOver = (e: React.DragEvent) => {
     if (Array.from(e.dataTransfer.types).includes('Files')) {
@@ -67,6 +106,13 @@ export function App() {
     importMarkdownBatch(loaded, 'new-doc');
   };
 
+  const showOutline = isMobile
+    ? mobileTab === 'outline'
+    : viewMode === 'outline' || viewMode === 'split';
+  const showDiagram = isMobile
+    ? mobileTab === 'diagram'
+    : viewMode === 'diagram' || viewMode === 'split';
+
   return (
     <div
       onDragOver={handleWindowDragOver}
@@ -76,19 +122,52 @@ export function App() {
       onDrop={(e) => void handleWindowDrop(e)}
       className="relative flex h-screen w-screen overflow-hidden"
     >
-      {/* Leftmost navigation sidebar -- solid opaque, isolated from workspace theme */}
-      {sidebarOpen && (
+      {/* Desktop persistent left sidebar -- solid opaque, isolated from workspace theme */}
+      {!isMobile && desktopSidebarOpen && (
         <Sidebar
           docs={docs}
           activeDocId={activeDoc.id}
+          syncStatus={sync.status}
+          syncRepoLabel={syncRepoLabel}
           onSelectDoc={selectDoc}
           onCreateDoc={() => createDocument()}
           onDeleteDoc={deleteDocument}
           onOpenImport={() => setImportOpen(true)}
+          onOpenSync={() => setSyncOpen(true)}
         />
       )}
 
-      {/* Right workspace -- both Outline page and Tree Diagram share the active theme */}
+      {/* Mobile slide-over drawer sidebar */}
+      {isMobile && mobileDrawerOpen && (
+        <div
+          onClick={() => setMobileDrawerOpen(false)}
+          className="fixed inset-0 z-40 flex bg-black/60 backdrop-blur-[1px]"
+        >
+          <div onClick={(e) => e.stopPropagation()} className="h-full">
+            <Sidebar
+              docs={docs}
+              activeDocId={activeDoc.id}
+              syncStatus={sync.status}
+              syncRepoLabel={syncRepoLabel}
+              isMobileDrawer
+              onSelectDoc={(id) => {
+                selectDoc(id);
+                setMobileTab('outline');
+              }}
+              onCreateDoc={() => {
+                createDocument();
+                setMobileTab('outline');
+              }}
+              onDeleteDoc={deleteDocument}
+              onOpenImport={() => setImportOpen(true)}
+              onOpenSync={() => setSyncOpen(true)}
+              onCloseMobile={() => setMobileDrawerOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Main workspace -- Outline, Quick Capture & Tree Diagram share active theme */}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {isDusk && <FirefliesDuskBg />}
 
@@ -96,26 +175,47 @@ export function App() {
           <TopBar
             docTitle={activeDoc.title}
             breadcrumbPath={breadcrumbPath}
-            sidebarOpen={sidebarOpen}
+            sidebarOpen={isMobile ? mobileDrawerOpen : desktopSidebarOpen}
             viewMode={viewMode}
             theme={diagramTheme}
+            syncStatus={sync.status}
             canUndo={canUndo}
             canRedo={canRedo}
-            onToggleSidebar={() => setSidebarOpen((o) => !o)}
+            onToggleSidebar={() =>
+              isMobile
+                ? setMobileDrawerOpen((o) => !o)
+                : setDesktopSidebarOpen((o) => !o)
+            }
             onSelectBreadcrumb={setFocusNodeId}
             onChangeViewMode={setViewMode}
             onChangeTheme={setDiagramTheme}
             onUndo={undo}
             onRedo={redo}
+            onOpenSync={() => setSyncOpen(true)}
             onOpenImport={() => setImportOpen(true)}
             onOpenExport={() => setExportOpen(true)}
           />
 
           <main className="flex min-h-0 flex-1 overflow-hidden">
-            {(viewMode === 'outline' || viewMode === 'split') && (
+            {isMobile && mobileTab === 'capture' && (
+              <section className="min-w-0 flex-1">
+                <MobileQuickCapture
+                  activeDoc={activeDoc}
+                  inboxDoc={inboxDoc}
+                  theme={diagramTheme}
+                  onCapture={quickCapture}
+                  onJumpToDoc={(docId) => {
+                    selectDoc(docId);
+                    setMobileTab('outline');
+                  }}
+                />
+              </section>
+            )}
+
+            {showOutline && (
               <section
                 className={`min-w-0 flex-1 ${
-                  viewMode === 'split'
+                  !isMobile && viewMode === 'split'
                     ? isDusk
                       ? 'border-r border-white/10'
                       : 'border-r border-stone-200/90'
@@ -136,7 +236,7 @@ export function App() {
               </section>
             )}
 
-            {(viewMode === 'diagram' || viewMode === 'split') && (
+            {showDiagram && (
               <section className="min-w-0 flex-1">
                 <TreeDiagramView
                   rootTitle={diagramTitle}
@@ -148,6 +248,61 @@ export function App() {
               </section>
             )}
           </main>
+
+          {/* Mobile iPhone-style bottom tab bar */}
+          {isMobile && (
+            <nav
+              className={`grid shrink-0 grid-cols-4 border-t pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] ${
+                isDusk
+                  ? 'dusk-glass border-white/10 text-[#bcc6ce]'
+                  : 'border-stone-200 bg-white/95 text-stone-500 backdrop-blur-xs'
+              }`}
+            >
+              {[
+                { id: 'capture' as const, label: '速记', icon: Zap },
+                { id: 'outline' as const, label: '大纲', icon: ListTree },
+                { id: 'diagram' as const, label: '结构图', icon: Network },
+              ].map(({ id, label, icon: Icon }) => {
+                const active = mobileTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setMobileTab(id)}
+                    className={`flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium transition ${
+                      active
+                        ? isDusk
+                          ? 'text-[#ffd966]'
+                          : 'text-sky-700'
+                        : ''
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setSyncOpen(true)}
+                className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium transition"
+              >
+                <Cloud
+                  className={`h-4 w-4 ${
+                    sync.status === 'synced'
+                      ? 'text-emerald-400'
+                      : sync.status === 'conflict'
+                        ? 'text-amber-400'
+                        : sync.status === 'error'
+                          ? 'text-rose-400'
+                          : ''
+                  }`}
+                />
+                <span>同步</span>
+              </button>
+            </nav>
+          )}
         </div>
       </div>
 
@@ -186,6 +341,26 @@ export function App() {
           diagramTheme={diagramTheme}
           onChangeDiagramTheme={setDiagramTheme}
           onClose={() => setExportOpen(false)}
+        />
+      )}
+
+      {syncOpen && (
+        <SyncModal
+          config={sync.config}
+          configured={sync.configured}
+          status={sync.status}
+          lastSummary={sync.lastSummary}
+          lastError={sync.lastError}
+          onTestConnection={sync.testConnection}
+          onSaveAndSync={async (draft) => {
+            const saved = sync.saveConfig(draft);
+            await sync.runSync(saved);
+          }}
+          onSyncNow={async () => {
+            await sync.runSync();
+          }}
+          onDisconnect={sync.clearConfig}
+          onClose={() => setSyncOpen(false)}
         />
       )}
     </div>
