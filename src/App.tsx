@@ -1,8 +1,9 @@
-import { Cloud, FileUp, ListTree, Network, Zap } from 'lucide-react';
+import { Cloud, FileUp, FolderOpen, ListTree, Network, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ExportModal } from './components/ExportModal';
 import { FirefliesDuskBg } from './components/FirefliesDuskBg';
 import { ImportModal } from './components/ImportModal';
+import { MobileDocsList } from './components/MobileDocsList';
 import { MobileQuickCapture } from './components/MobileQuickCapture';
 import { OutlineEditor } from './components/OutlineEditor';
 import { Sidebar } from './components/Sidebar';
@@ -12,7 +13,7 @@ import { TreeDiagramView } from './components/TreeDiagramView';
 import { useGitHubSync } from './store/useGitHubSync';
 import { useNotesStore } from './store/useNotesStore';
 
-type MobileTab = 'capture' | 'outline' | 'diagram';
+type MobileTab = 'docs' | 'capture' | 'outline' | 'diagram';
 
 function useIsMobileViewport() {
   const [isMobile, setIsMobile] = useState(() =>
@@ -66,7 +67,7 @@ export function App() {
   const isMobile = useIsMobileViewport();
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const [mobileTab, setMobileTab] = useState<MobileTab>('capture');
+  const [mobileTab, setMobileTab] = useState<MobileTab>('docs');
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -197,6 +198,26 @@ export function App() {
           />
 
           <main className="flex min-h-0 flex-1 overflow-hidden">
+            {isMobile && mobileTab === 'docs' && (
+              <section className="min-w-0 flex-1">
+                <MobileDocsList
+                  docs={docs}
+                  activeDocId={activeDoc.id}
+                  theme={diagramTheme}
+                  onSelectDoc={(id) => {
+                    selectDoc(id);
+                    setMobileTab('outline');
+                  }}
+                  onCreateDoc={() => {
+                    createDocument();
+                    setMobileTab('outline');
+                  }}
+                  onDeleteDoc={deleteDocument}
+                  onOpenImport={() => setImportOpen(true)}
+                />
+              </section>
+            )}
+
             {isMobile && mobileTab === 'capture' && (
               <section className="min-w-0 flex-1">
                 <MobileQuickCapture
@@ -252,13 +273,14 @@ export function App() {
           {/* Mobile iPhone-style bottom tab bar */}
           {isMobile && (
             <nav
-              className={`grid shrink-0 grid-cols-4 border-t pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] ${
+              className={`grid shrink-0 grid-cols-5 border-t pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] ${
                 isDusk
                   ? 'dusk-glass border-white/10 text-[#bcc6ce]'
                   : 'border-stone-200 bg-white/95 text-stone-500 backdrop-blur-xs'
               }`}
             >
               {[
+                { id: 'docs' as const, label: '目录', icon: FolderOpen },
                 { id: 'capture' as const, label: '速记', icon: Zap },
                 { id: 'outline' as const, label: '大纲', icon: ListTree },
                 { id: 'diagram' as const, label: '结构图', icon: Network },

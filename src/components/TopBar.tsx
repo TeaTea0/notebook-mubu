@@ -126,13 +126,14 @@ export function TopBar({
           type="button"
           onClick={onToggleSidebar}
           title={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
+          className={`flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg px-2 transition md:w-8 md:px-0 ${
             isDusk
               ? 'text-[#bcc6ce] hover:bg-white/8 hover:text-[#f1f5f4]'
               : 'text-stone-500 hover:bg-stone-100 hover:text-stone-900'
           }`}
         >
           <PanelLeft className="h-4 w-4" />
+          <span className="text-xs font-medium md:hidden">目录</span>
         </button>
 
         <nav className="flex min-w-0 items-center gap-1 text-xs">
