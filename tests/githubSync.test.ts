@@ -8,6 +8,7 @@ import {
   type SyncMetadataMap,
 } from '../src/core/githubSync';
 import { createNode, serializeMarkdownDocument } from '../src/core/markdown';
+import { createInitialSampleDocs } from '../src/core/sampleDocs';
 import type { NoteDocument } from '../src/core/types';
 
 const BASE_CONFIG: GitHubSyncConfig = {
@@ -85,6 +86,13 @@ function createMockGitHubFetch(initialFiles: MockFile[] = []) {
         sha?: string;
       };
       const existing = store.get(filePath);
+      if (existing && !body.sha) {
+        // Real GitHub Contents API returns HTTP 422 when updating an existing file without sha
+        return new Response(
+          JSON.stringify({ message: 'Invalid request. "sha" wasn\'t supplied.' }),
+          { status: 422 },
+        );
+      }
       if (existing && body.sha && existing.sha !== body.sha) {
         return new Response(JSON.stringify({ message: 'Conflict' }), { status: 409 });
       }
@@ -293,5 +301,39 @@ describe('githubSync core engine', () => {
     expect(res.summary.pulled).toBe(1);
     expect(store.size).toBe(1);
     expect(res.docs[0].nodes[0].text).toBe('另一台设备刚补充的重要内容');
+  });
+
+  it('syncs cleanly on a brand-new second device (iPhone) without HTTP 422 on sample docs', async () => {
+    const { mockFetch } = createMockGitHubFetch();
+
+    // Device 1 (Mac) starts with sample docs, edits doc_welcome_guide, and syncs first
+    const macDocs = createInitialSampleDocs();
+    macDocs[0].nodes.push(createNode('Mac 端新增的真实笔记内容'));
+    macDocs[0].updatedAt = '2026-12-22T15:00:00.000Z';
+
+    const macRes = await syncNotesWithGitHub({
+      config: BASE_CONFIG,
+      localDocs: macDocs,
+      metadata: {},
+      fetchImpl: mockFetch,
+    });
+    expect(macRes.summary.pushed).toBe(2);
+
+    // Device 2 (fresh iPhone) has default untouched sample docs and empty metadata
+    const iphoneDocs = createInitialSampleDocs();
+    const iphoneRes = await syncNotesWithGitHub({
+      config: BASE_CONFIG,
+      localDocs: iphoneDocs,
+      metadata: {},
+      fetchImpl: mockFetch,
+    });
+
+    expect(iphoneRes.summary.conflicts).toBe(0);
+    expect(iphoneRes.summary.pulled).toBe(1);
+    expect(iphoneRes.summary.skipped).toBe(1);
+    const welcomeOnPhone = iphoneRes.docs.find((d) => d.id === 'doc_welcome_guide');
+    expect(
+      welcomeOnPhone?.nodes.some((n) => n.text === 'Mac 端新增的真实笔记内容'),
+    ).toBe(true);
   });
 });

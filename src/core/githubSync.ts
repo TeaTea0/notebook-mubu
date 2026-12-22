@@ -103,12 +103,34 @@ function buildHeaders(token: string): Record<string, string> {
   };
 }
 
-function formatGitHubError(status: number, fallbackMessage?: string): string {
+function formatGitHubError(status: number, detail?: string): string {
   if (status === 401) return 'Token 无效或已过期，请检查 Fine-grained Token';
   if (status === 403) return '权限不足：请确认 Token 已授予该仓库 Contents 读写权限';
   if (status === 404) return '仓库或路径不存在，请检查用户名、仓库名及 Token 授权范围';
   if (status === 409) return '远端文件已被另一端修改，触发冲突保护';
-  return fallbackMessage || `GitHub 接口请求失败（HTTP ${status}）`;
+  return detail
+    ? `GitHub 接口请求失败（HTTP ${status}：${detail}）`
+    : `GitHub 接口请求失败（HTTP ${status}）`;
+}
+
+async function readErrorDetail(res: Response): Promise<string | undefined> {
+  try {
+    const data = (await res.json()) as { message?: string };
+    return data?.message;
+  } catch {
+    return undefined;
+  }
+}
+
+function getDocShortId(docId: string): string {
+  return docId.replace(/[^a-zA-Z0-9_-]/g, '').slice(-12) || 'note';
+}
+
+function isUntouchedSampleDoc(doc: NoteDocument): boolean {
+  return (
+    (doc.id === 'doc_welcome_guide' || doc.id === 'doc_product_roadmap') &&
+    doc.updatedAt === '2026-12-22T11:30:00.000Z'
+  );
 }
 
 export async function testGitHubConnection(
@@ -257,7 +279,8 @@ async function putRemoteFile(
   );
 
   if (!res.ok) {
-    throw new GitHubApiError(res.status, formatGitHubError(res.status));
+    const detail = await readErrorDetail(res);
+    throw new GitHubApiError(res.status, formatGitHubError(res.status, detail));
   }
 
   const data = (await res.json()) as { content: { sha: string; path: string } };
@@ -373,7 +396,14 @@ export async function syncNotesWithGitHub(params: {
     const meta = nextMetadata[localDoc.id];
     const localSerialized = serializeMarkdownDocument(localDoc);
     const knownPath = meta?.path;
-    const remoteEntry = knownPath ? remoteByPath.get(knownPath) : undefined;
+    const candidatePath = buildRemoteFilePath(config.folder, localDoc);
+    const shortIdSuffix = `--${getDocShortId(localDoc.id)}.md`;
+    const remoteEntry =
+      (knownPath ? remoteByPath.get(knownPath) : undefined) ??
+      remoteByPath.get(candidatePath) ??
+      remoteEntries.find(
+        (entry) => !handledRemotePaths.has(entry.path) && entry.path.endsWith(shortIdSuffix),
+      );
 
     if (remoteEntry) {
       handledRemotePaths.add(remoteEntry.path);
@@ -403,8 +433,8 @@ export async function syncNotesWithGitHub(params: {
           summary.pushed += 1;
           continue;
         } catch (err) {
-          // If 409 race occurred, fall through to safe conflict handling below
-          if (!(err instanceof GitHubApiError && err.status === 409)) {
+          // If 409/422 race occurred, fall through to safe conflict handling below
+          if (!(err instanceof GitHubApiError && (err.status === 409 || err.status === 422))) {
             throw err;
           }
         }
@@ -423,7 +453,7 @@ export async function syncNotesWithGitHub(params: {
         continue;
       }
 
-      // Both local and remote changed -> SAFE CONFLICT COPY (never silently overwrite!)
+      // First sync on a second device (no meta yet) OR both local & remote changed
       const remoteFile = await fetchRemoteFileContent(config, remoteEntry.path, fetchImpl);
       if (remoteFile.content.trim() === localSerialized.trim()) {
         nextMetadata[localDoc.id] = {
@@ -435,6 +465,20 @@ export async function syncNotesWithGitHub(params: {
         continue;
       }
 
+      // Untouched default sample doc on a newly connected device -> pull remote cleanly
+      if (!meta && isUntouchedSampleDoc(localDoc)) {
+        const parsed = parseMarkdownDocument(remoteFile.content, localDoc.id);
+        docsById.set(localDoc.id, { ...parsed, id: localDoc.id });
+        nextMetadata[localDoc.id] = {
+          path: remoteEntry.path,
+          sha: remoteFile.sha,
+          lastSyncedContent: remoteFile.content,
+        };
+        summary.pulled += 1;
+        continue;
+      }
+
+      // Real conflict -> SAFE CONFLICT COPY (never silently overwrite!)
       const remoteDoc = parseMarkdownDocument(remoteFile.content, localDoc.id);
       docsById.set(localDoc.id, { ...remoteDoc, id: localDoc.id });
       nextMetadata[localDoc.id] = {
@@ -471,10 +515,8 @@ export async function syncNotesWithGitHub(params: {
       continue;
     }
 
-    // Previously synced file was deleted remotely while local stayed clean -> remove locally?
-    // To stay extra conservative, if local was edited we re-push; if clean we still push only if never synced before.
+    // Previously synced file was deleted remotely while local stayed clean
     if (meta && localSerialized === meta.lastSyncedContent) {
-      // Remote deleted it cleanly on another device -> drop local copy & metadata
       docsById.delete(localDoc.id);
       delete nextMetadata[localDoc.id];
       summary.pulled += 1;
@@ -482,7 +524,7 @@ export async function syncNotesWithGitHub(params: {
     }
 
     // Brand-new local doc (or locally modified after remote deletion) -> push to GitHub
-    const targetPath = knownPath ?? buildRemoteFilePath(config.folder, localDoc);
+    const targetPath = knownPath ?? candidatePath;
     const putRes = await putRemoteFile(
       config,
       targetPath,
