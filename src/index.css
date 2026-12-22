@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+:root {
+  /* Fireflies Dusk (暮色萤火) Tokens -- aligned with ppt-demo/themes/fireflies-dusk.css */
+  --bg-top: #060712;
+  --bg-mid: #0b0f20;
+  --bg-bottom: #10162b;
+  --bg-surface: rgba(11, 16, 25, 0.54);
+  --bg-surface-strong: rgba(16, 20, 35, 0.72);
+  --bg-code: rgba(9, 12, 24, 0.82);
+
+  --text-primary: #f1f5f4;
+  --text-secondary: #bcc6ce;
+  --text-muted: #7c8994;
+
+  --accent: #ffd966;
+  --accent-soft: rgba(255, 217, 102, 0.11);
+  --accent-border: rgba(255, 217, 102, 0.35);
+
+  --border-color: rgba(235, 242, 248, 0.1);
+  --glass-highlight: rgba(255, 255, 255, 0.07);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background: linear-gradient(160deg, var(--bg-top) 0%, var(--bg-mid) 52%, var(--bg-bottom) 100%);
+    color: var(--text-primary);
+    font-family:
+      -apple-system,
+      BlinkMacSystemFont,
+      "PingFang SC",
+      "Hiragino Sans GB",
+      "Helvetica Neue",
+      "Microsoft YaHei",
+      sans-serif;
+  }
+}
+
+#fireflyCanvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.dusk-glass {
+  background: var(--bg-surface);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-color: var(--border-color);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+
+.dusk-glass-strong {
+  background: var(--bg-surface-strong);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border-color: var(--border-color);
+  box-shadow:
+    0 24px 72px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 var(--glass-highlight);
+}
+
+.dusk-glass-accent {
+  background: linear-gradient(180deg, rgba(28, 25, 42, 0.68) 0%, rgba(11, 16, 25, 0.72) 100%);
+  border-color: var(--accent-border);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 217, 102, 0.16);
+}
+
+/* Custom subtle scrollbars for dark glass */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(235, 242, 248, 0.16);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 217, 102, 0.36);
+}
