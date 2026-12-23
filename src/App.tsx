@@ -121,7 +121,7 @@ export function App() {
         if (e.currentTarget === e.target) setWindowFileDrag(false);
       }}
       onDrop={(e) => void handleWindowDrop(e)}
-      className="relative flex h-screen w-screen overflow-hidden"
+      className="relative flex h-[100dvh] w-screen overflow-hidden"
     >
       {/* Desktop persistent left sidebar -- solid opaque, isolated from workspace theme */}
       {!isMobile && desktopSidebarOpen && (

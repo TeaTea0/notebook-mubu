@@ -272,9 +272,37 @@ export function OutlineEditor({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [keyboardBarTop, setKeyboardBarTop] = useState<number | null>(null);
 
   const isDusk = theme === 'fireflies-dusk';
   const palette = useMemo(() => getEditorPalette(theme), [theme]);
+
+  // Track iOS / mobile software keyboard via VisualViewport so the hierarchy bar floats right above it
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return;
+
+    const updateKeyboardPosition = () => {
+      const isNarrow = window.innerWidth < 768;
+      const occluded = window.innerHeight - (vv.height + vv.offsetTop);
+      if (isNarrow && occluded > 110) {
+        // Place floating bar right above the iOS keyboard & native accessory bar
+        setKeyboardBarTop(Math.max(8, Math.round(vv.offsetTop + vv.height - 54)));
+      } else {
+        setKeyboardBarTop(null);
+      }
+    };
+
+    updateKeyboardPosition();
+    vv.addEventListener('resize', updateKeyboardPosition);
+    vv.addEventListener('scroll', updateKeyboardPosition);
+    window.addEventListener('resize', updateKeyboardPosition);
+    return () => {
+      vv.removeEventListener('resize', updateKeyboardPosition);
+      vv.removeEventListener('scroll', updateKeyboardPosition);
+      window.removeEventListener('resize', updateKeyboardPosition);
+    };
+  }, []);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -747,18 +775,29 @@ export function OutlineEditor({
         </div>
       </div>
 
-      {/* Hierarchy & order toolbar (always accessible on both iPhone & Mac!) */}
+      {/* Hierarchy & order toolbar: docks at bottom normally, floats right above iOS keyboard when typing */}
       <div
-        className={`flex shrink-0 items-center justify-between gap-2 px-3 py-2 sm:px-5 ${palette.footerBar}`}
+        style={
+          keyboardBarTop !== null
+            ? { position: 'fixed', top: `${keyboardBarTop}px`, left: '10px', right: '10px', zIndex: 45 }
+            : undefined
+        }
+        className={`flex shrink-0 items-center justify-between gap-2 px-3 py-2 sm:px-5 ${
+          keyboardBarTop !== null
+            ? isDusk
+              ? 'rounded-2xl border border-white/15 bg-[#0e1222]/94 shadow-[0_12px_36px_rgba(0,0,0,0.65)] backdrop-blur-xl'
+              : 'rounded-2xl border border-stone-200 bg-white/95 shadow-xl backdrop-blur-md'
+            : palette.footerBar
+        }`}
       >
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+        <div className="flex w-full items-center justify-between gap-1.5 overflow-x-auto md:w-auto md:justify-start">
           <button
             type="button"
             disabled={!effectiveActiveId || !activeCaps.canOutdent}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => effectiveActiveId && runOutdent(effectiveActiveId)}
             title="向左升级一层（Shift+Tab / Cmd+[）"
-            className={`flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${palette.actionBtn}`}
+            className={`flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${palette.actionBtn}`}
           >
             <IndentDecrease className="h-3.5 w-3.5" />
             <span>升级</span>
@@ -770,7 +809,7 @@ export function OutlineEditor({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => effectiveActiveId && runIndent(effectiveActiveId)}
             title="向右降级为子项（Tab / Cmd+]）"
-            className={`flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${palette.actionBtn}`}
+            className={`flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${palette.actionBtn}`}
           >
             <IndentIncrease className="h-3.5 w-3.5" />
             <span>降级</span>
@@ -782,7 +821,7 @@ export function OutlineEditor({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => effectiveActiveId && runMoveSibling(effectiveActiveId, 'up')}
             title="同级上移（Alt+↑）"
-            className={`flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${palette.actionBtn}`}
+            className={`flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${palette.actionBtn}`}
           >
             <ArrowUp className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">上移</span>
@@ -794,7 +833,7 @@ export function OutlineEditor({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => effectiveActiveId && runMoveSibling(effectiveActiveId, 'down')}
             title="同级下移（Alt+↓）"
-            className={`flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${palette.actionBtn}`}
+            className={`flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${palette.actionBtn}`}
           >
             <ArrowDown className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">下移</span>
@@ -806,14 +845,14 @@ export function OutlineEditor({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => effectiveActiveId && runAddChild(effectiveActiveId)}
             title="在当前节点下新建子项"
-            className={`flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${palette.actionBtnAccent}`}
+            className={`flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${palette.actionBtnAccent}`}
           >
             <CornerDownRight className="h-3.5 w-3.5" />
             <span>加子项</span>
           </button>
         </div>
 
-        <span className="hidden shrink-0 text-[11px] opacity-65 sm:inline">
+        <span className="hidden shrink-0 text-[11px] opacity-65 md:inline">
           右键节点菜单 · {visibleFlat.length} 节点
         </span>
       </div>

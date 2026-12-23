@@ -119,7 +119,9 @@ export function TopBar({
             : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300 hover:bg-stone-50';
 
   return (
-    <header className={`flex h-13 shrink-0 items-center justify-between gap-2 px-3 sm:px-4 ${headerClasses}`}>
+    <header
+      className={`flex min-h-13 shrink-0 items-center justify-between gap-2 px-3 pt-[env(safe-area-inset-top)] sm:px-4 ${headerClasses}`}
+    >
       {/* Left: Sidebar toggle + Breadcrumb */}
       <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
         <button
