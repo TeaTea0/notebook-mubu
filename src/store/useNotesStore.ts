@@ -266,7 +266,12 @@ export function useNotesStore() {
       setDocs((prev) =>
         prev.map((d) =>
           d.id === docId
-            ? { ...d, nodes: nextNodes, updatedAt: new Date().toISOString() }
+            ? {
+                ...d,
+                nodes: nextNodes,
+                // Only bump updatedAt on real content/structure edits, not view-only fold/expand
+                updatedAt: recordHistory ? new Date().toISOString() : d.updatedAt,
+              }
             : d,
         ),
       );

@@ -153,6 +153,75 @@ function replaceChildrenByParentId(
   );
 }
 
+export interface NodeCapabilities {
+  canIndent: boolean;
+  canOutdent: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  hasChildren: boolean;
+  isCollapsed: boolean;
+}
+
+export function getNodeCapabilities(
+  nodes: OutlineNode[],
+  id: string | null,
+  rootNodeId?: string | null,
+): NodeCapabilities {
+  if (!id) {
+    return {
+      canIndent: false,
+      canOutdent: false,
+      canMoveUp: false,
+      canMoveDown: false,
+      hasChildren: false,
+      isCollapsed: false,
+    };
+  }
+  const loc = locateNode(nodes, id);
+  if (!loc) {
+    return {
+      canIndent: false,
+      canOutdent: false,
+      canMoveUp: false,
+      canMoveDown: false,
+      hasChildren: false,
+      isCollapsed: false,
+    };
+  }
+  const current = loc.siblings[loc.index];
+  return {
+    canIndent: loc.index > 0 && !(rootNodeId && id === rootNodeId),
+    canOutdent: Boolean(loc.parent) && !(rootNodeId && loc.parent?.id === rootNodeId),
+    canMoveUp: loc.index > 0,
+    canMoveDown: loc.index < loc.siblings.length - 1,
+    hasChildren: current.children.length > 0,
+    isCollapsed: Boolean(current.collapsed),
+  };
+}
+
+export function moveNodeSibling(
+  nodes: OutlineNode[],
+  id: string,
+  direction: 'up' | 'down',
+): EditResult {
+  const loc = locateNode(nodes, id);
+  if (!loc) return { nodes, focusId: id };
+
+  const targetIndex = direction === 'up' ? loc.index - 1 : loc.index + 1;
+  if (targetIndex < 0 || targetIndex >= loc.siblings.length) {
+    return { nodes, focusId: id };
+  }
+
+  const nextSiblings = [...loc.siblings];
+  const [moved] = nextSiblings.splice(loc.index, 1);
+  nextSiblings.splice(targetIndex, 0, moved);
+
+  return {
+    nodes: replaceChildrenByParentId(nodes, loc.parent ? loc.parent.id : null, nextSiblings),
+    focusId: id,
+  };
+}
+
 export function indentNode(
   nodes: OutlineNode[],
   id: string,

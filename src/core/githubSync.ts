@@ -1,4 +1,9 @@
-import { generateId, parseMarkdownDocument, serializeMarkdownDocument } from './markdown';
+import {
+  generateId,
+  parseMarkdownDocument,
+  serializeMarkdownDocument,
+  serializeNodesAsList,
+} from './markdown';
 import type { NoteDocument } from './types';
 
 export interface GitHubSyncConfig {
@@ -82,6 +87,7 @@ export function buildRemoteFilePath(folder: string, doc: NoteDocument): string {
     .trim()
     .replace(/[\\/:*?"<>|#%]+/g, '-')
     .replace(/\s+/g, '-')
+    .replace(/^\.+|\.+$/g, '')
     .slice(0, 36);
   const shortId = doc.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(-12) || 'note';
   return `${cleanFolder}/${safeTitle || 'note'}--${shortId}.md`;
@@ -103,10 +109,15 @@ function buildHeaders(token: string): Record<string, string> {
   };
 }
 
-function formatGitHubError(status: number, detail?: string): string {
+function formatGitHubError(status: number, detail?: string, contextPath?: string): string {
   if (status === 401) return 'Token 无效或已过期，请检查 Fine-grained Token';
   if (status === 403) return '权限不足：请确认 Token 已授予该仓库 Contents 读写权限';
-  if (status === 404) return '仓库或路径不存在，请检查用户名、仓库名及 Token 授权范围';
+  if (status === 404) {
+    if (contextPath) {
+      return `远端文件或分支路径不存在（${contextPath}${detail ? `：${detail}` : ''}）`;
+    }
+    return '仓库或路径不存在，请检查用户名、仓库名及 Token 授权范围';
+  }
   if (status === 409) return '远端文件已被另一端修改，触发冲突保护';
   return detail
     ? `GitHub 接口请求失败（HTTP ${status}：${detail}）`
@@ -133,6 +144,18 @@ function isUntouchedSampleDoc(doc: NoteDocument): boolean {
   );
 }
 
+/**
+ * Semantic content fingerprint ignoring volatile frontmatter timestamps (updatedAt / createdAt)
+ * and YAML quoting styles, so UI-only actions (like fold/expand) never cause false conflicts.
+ */
+export function getDocumentFingerprint(doc: NoteDocument): string {
+  return `${doc.title.trim()}\n${serializeNodesAsList(doc.nodes)}`;
+}
+
+export function getMarkdownFingerprint(rawMarkdown: string): string {
+  return getDocumentFingerprint(parseMarkdownDocument(rawMarkdown));
+}
+
 export async function testGitHubConnection(
   config: GitHubSyncConfig,
   fetchImpl: typeof fetch = fetch,
@@ -154,8 +177,8 @@ export async function testGitHubConnection(
 
   try {
     const res = await fetchImpl(
-      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
-      { headers: buildHeaders(token) },
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}?_t=${Date.now()}`,
+      { headers: buildHeaders(token), cache: 'no-store' },
     );
 
     if (!res.ok) {
@@ -203,8 +226,8 @@ async function listRemoteMarkdownFiles(
   const branch = encodeURIComponent(config.branch.trim() || 'main');
 
   const res = await fetchImpl(
-    `https://api.github.com/repos/${owner}/${repo}/contents/${folder}?ref=${branch}`,
-    { headers: buildHeaders(config.token) },
+    `https://api.github.com/repos/${owner}/${repo}/contents/${folder}?ref=${branch}&_t=${Date.now()}`,
+    { headers: buildHeaders(config.token), cache: 'no-store' },
   );
 
   // Brand-new repository without notes/ folder yet
@@ -213,7 +236,8 @@ async function listRemoteMarkdownFiles(
   }
 
   if (!res.ok) {
-    throw new GitHubApiError(res.status, formatGitHubError(res.status));
+    const detail = await readErrorDetail(res);
+    throw new GitHubApiError(res.status, formatGitHubError(res.status, detail));
   }
 
   const data = (await res.json()) as unknown;
@@ -228,18 +252,24 @@ async function fetchRemoteFileContent(
   config: GitHubSyncConfig,
   path: string,
   fetchImpl: typeof fetch,
-): Promise<{ content: string; sha: string }> {
+): Promise<{ content: string; sha: string } | null> {
   const owner = encodeURIComponent(config.owner.trim());
   const repo = encodeURIComponent(config.repo.trim());
   const branch = encodeURIComponent(config.branch.trim() || 'main');
 
   const res = await fetchImpl(
-    `https://api.github.com/repos/${owner}/${repo}/contents/${encodeGitHubPath(path)}?ref=${branch}`,
-    { headers: buildHeaders(config.token) },
+    `https://api.github.com/repos/${owner}/${repo}/contents/${encodeGitHubPath(path)}?ref=${branch}&_t=${Date.now()}`,
+    { headers: buildHeaders(config.token), cache: 'no-store' },
   );
 
+  // File was deleted between directory listing and content fetch (e.g. concurrent delete)
+  if (res.status === 404) {
+    return null;
+  }
+
   if (!res.ok) {
-    throw new GitHubApiError(res.status, formatGitHubError(res.status));
+    const detail = await readErrorDetail(res);
+    throw new GitHubApiError(res.status, formatGitHubError(res.status, detail, path));
   }
 
   const data = (await res.json()) as { content?: string; sha: string };
@@ -280,7 +310,7 @@ async function putRemoteFile(
 
   if (!res.ok) {
     const detail = await readErrorDetail(res);
-    throw new GitHubApiError(res.status, formatGitHubError(res.status, detail));
+    throw new GitHubApiError(res.status, formatGitHubError(res.status, detail, path));
   }
 
   const data = (await res.json()) as { content: { sha: string; path: string } };
@@ -377,6 +407,11 @@ export async function syncNotesWithGitHub(params: {
     } else {
       // Remote was modified on another device -> restore it instead of deleting!
       const remoteFile = await fetchRemoteFileContent(config, remoteEntry.path, fetchImpl);
+      handledRemotePaths.add(remoteEntry.path);
+      if (!remoteFile) {
+        delete nextMetadata[deletedId];
+        continue;
+      }
       const restored = parseMarkdownDocument(remoteFile.content, deletedId);
       docsById.set(restored.id, restored);
       nextMetadata[restored.id] = {
@@ -384,7 +419,6 @@ export async function syncNotesWithGitHub(params: {
         sha: remoteFile.sha,
         lastSyncedContent: remoteFile.content,
       };
-      handledRemotePaths.add(remoteEntry.path);
       summary.pulled += 1;
     }
   }
@@ -395,6 +429,8 @@ export async function syncNotesWithGitHub(params: {
   for (const localDoc of localDocs) {
     const meta = nextMetadata[localDoc.id];
     const localSerialized = serializeMarkdownDocument(localDoc);
+    const localFingerprint = getDocumentFingerprint(localDoc);
+    const lastSyncedFingerprint = meta ? getMarkdownFingerprint(meta.lastSyncedContent) : null;
     const knownPath = meta?.path;
     const candidatePath = buildRemoteFilePath(config.folder, localDoc);
     const shortIdSuffix = `--${getDocShortId(localDoc.id)}.md`;
@@ -407,7 +443,7 @@ export async function syncNotesWithGitHub(params: {
 
     if (remoteEntry) {
       handledRemotePaths.add(remoteEntry.path);
-      const localDirty = !meta || localSerialized !== meta.lastSyncedContent;
+      const localDirty = !meta || localFingerprint !== lastSyncedFingerprint;
       const remoteChanged = !meta || remoteEntry.sha !== meta.sha;
 
       if (!localDirty && !remoteChanged) {
@@ -442,6 +478,13 @@ export async function syncNotesWithGitHub(params: {
 
       if (!localDirty && remoteChanged) {
         const remoteFile = await fetchRemoteFileContent(config, remoteEntry.path, fetchImpl);
+        if (!remoteFile) {
+          // File vanished on remote cleanly while local was unmodified
+          docsById.delete(localDoc.id);
+          delete nextMetadata[localDoc.id];
+          summary.pulled += 1;
+          continue;
+        }
         const parsed = parseMarkdownDocument(remoteFile.content, localDoc.id);
         docsById.set(localDoc.id, { ...parsed, id: localDoc.id });
         nextMetadata[localDoc.id] = {
@@ -455,11 +498,30 @@ export async function syncNotesWithGitHub(params: {
 
       // First sync on a second device (no meta yet) OR both local & remote changed
       const remoteFile = await fetchRemoteFileContent(config, remoteEntry.path, fetchImpl);
-      if (remoteFile.content.trim() === localSerialized.trim()) {
+      if (!remoteFile) {
+        // Vanished on remote while local has content -> push fresh copy
+        const putRes = await putRemoteFile(
+          config,
+          remoteEntry.path,
+          localSerialized,
+          `sync: restore ${localDoc.title || localDoc.id}`,
+          undefined,
+          fetchImpl,
+        );
+        nextMetadata[localDoc.id] = {
+          path: putRes.path,
+          sha: putRes.sha,
+          lastSyncedContent: localSerialized,
+        };
+        summary.pushed += 1;
+        continue;
+      }
+      const remoteFingerprint = getMarkdownFingerprint(remoteFile.content);
+      if (remoteFingerprint === localFingerprint) {
         nextMetadata[localDoc.id] = {
           path: remoteEntry.path,
           sha: remoteFile.sha,
-          lastSyncedContent: localSerialized,
+          lastSyncedContent: remoteFile.content,
         };
         summary.skipped += 1;
         continue;
@@ -489,10 +551,11 @@ export async function syncNotesWithGitHub(params: {
 
       const conflictId = generateId('doc');
       const now = new Date();
+      const baseTitle = (localDoc.title || '未命名笔记').replace(/（冲突副本[^）]*）$/, '');
       const conflictDoc: NoteDocument = {
         ...localDoc,
         id: conflictId,
-        title: `${localDoc.title || '未命名笔记'}（冲突副本 ${formatConflictStamp(now)}）`,
+        title: `${baseTitle}（冲突副本 ${formatConflictStamp(now)}）`,
         updatedAt: now.toISOString(),
       };
       const conflictContent = serializeMarkdownDocument(conflictDoc);
@@ -516,7 +579,7 @@ export async function syncNotesWithGitHub(params: {
     }
 
     // Previously synced file was deleted remotely while local stayed clean
-    if (meta && localSerialized === meta.lastSyncedContent) {
+    if (meta && localFingerprint === lastSyncedFingerprint) {
       docsById.delete(localDoc.id);
       delete nextMetadata[localDoc.id];
       summary.pulled += 1;
@@ -547,6 +610,7 @@ export async function syncNotesWithGitHub(params: {
     if (handledRemotePaths.has(entry.path)) continue;
 
     const remoteFile = await fetchRemoteFileContent(config, entry.path, fetchImpl);
+    if (!remoteFile) continue;
     const fallbackId = entry.name.replace(/\.md$/i, '');
     const parsed = parseMarkdownDocument(remoteFile.content, fallbackId);
     if (parsed.title === '未命名笔记') {
@@ -556,8 +620,7 @@ export async function syncNotesWithGitHub(params: {
     // Avoid overwriting an existing unsynced local doc with same id
     const existingLocal = docsById.get(parsed.id);
     if (existingLocal) {
-      const existingSerialized = serializeMarkdownDocument(existingLocal);
-      if (existingSerialized.trim() === remoteFile.content.trim()) {
+      if (getDocumentFingerprint(existingLocal) === getDocumentFingerprint(parsed)) {
         nextMetadata[parsed.id] = {
           path: entry.path,
           sha: remoteFile.sha,

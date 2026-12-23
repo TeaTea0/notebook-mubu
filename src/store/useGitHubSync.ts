@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  getDocumentFingerprint,
   syncNotesWithGitHub,
   testGitHubConnection,
   type ConnectionTestResult,
@@ -64,6 +65,7 @@ export function useGitHubSync(params: {
 
   const inFlightRef = useRef(false);
   const suppressAutoSyncRef = useRef(false);
+  const lastForegroundSyncAtRef = useRef(0);
   const docsRef = useRef(docs);
   const deletedRef = useRef(deletedDocIds);
   const metaRef = useRef(metadata);
@@ -73,6 +75,13 @@ export function useGitHubSync(params: {
   deletedRef.current = deletedDocIds;
   metaRef.current = metadata;
   configRef.current = config;
+
+  // Content-only change signature so UI-only fold/expand never schedules an auto-sync
+  const contentChangeKey = useMemo(
+    () =>
+      `${docs.map((d) => `${d.id}:${getDocumentFingerprint(d)}`).join('\u0000')}|del:${deletedDocIds.join(',')}`,
+    [docs, deletedDocIds],
+  );
 
   const persistMetadata = useCallback((next: SyncMetadataMap) => {
     setMetadata(next);
@@ -131,10 +140,12 @@ export function useGitHubSync(params: {
       setLastError(null);
 
       try {
+        // Reload freshest metadata from localStorage so multiple open tabs never use stale SHAs
+        const freshMeta = loadMeta();
         const result = await syncNotesWithGitHub({
           config: activeCfg,
           localDocs: docsRef.current,
-          metadata: metaRef.current,
+          metadata: Object.keys(freshMeta).length > 0 ? freshMeta : metaRef.current,
           deletedDocIds: deletedRef.current,
         });
 
@@ -143,6 +154,7 @@ export function useGitHubSync(params: {
         onApplySynced(result.docs, result.remainingDeletedIds);
         setLastSummary(result.summary);
         setStatus(result.summary.conflicts > 0 ? 'conflict' : 'synced');
+        lastForegroundSyncAtRef.current = Date.now();
         return result.summary;
       } catch (err) {
         const msg = err instanceof Error ? err.message : '同步失败，请检查网络或令牌权限';
@@ -171,7 +183,7 @@ export function useGitHubSync(params: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Debounced auto-sync 3.5s after local edits
+  // Debounced auto-sync 3.5s after actual content edits (ignores fold/expand)
   useEffect(() => {
     if (!isSyncConfigured(config) || !config.autoSync) return;
     if (suppressAutoSyncRef.current) {
@@ -186,7 +198,20 @@ export function useGitHubSync(params: {
     }, 3500);
 
     return () => window.clearTimeout(timer);
-  }, [docs, deletedDocIds, config, runSync]);
+  }, [contentChangeKey, config, runSync]);
+
+  // Pull latest remote changes when returning to the app (crucial for iPhone PWA background resume!)
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!isSyncConfigured(configRef.current) || !configRef.current.autoSync) return;
+      if (navigator.onLine === false) return;
+      if (Date.now() - lastForegroundSyncAtRef.current < 15000) return;
+      void runSync();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [runSync]);
 
   // Re-sync automatically when device returns online
   useEffect(() => {

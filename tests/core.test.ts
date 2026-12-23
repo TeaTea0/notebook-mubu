@@ -8,10 +8,12 @@ import {
 import {
   backspaceAtStart,
   findNodePath,
+  getNodeCapabilities,
   getVisibleFlatNodes,
   indentNode,
   insertNodeAfterOrSplit,
   moveNode,
+  moveNodeSibling,
   outdentNode,
   toggleNodeCollapsed,
 } from '../src/core/outlineOps';
@@ -212,6 +214,34 @@ describe('outline tree operations', () => {
     const nested = moveNode([root1, root2], root2.id, child.id, 'inside');
     expect(nested).toHaveLength(1);
     expect(nested[0].children[0].children.map((n) => n.id)).toEqual([grand.id, root2.id]);
+  });
+
+  it('moves sibling up/down and reports accurate node hierarchy capabilities', () => {
+    const a = createNode('第一项');
+    const b = createNode('第二项', [createNode('子项')]);
+    const c = createNode('第三项');
+    let nodes = [a, b, c];
+
+    expect(getNodeCapabilities(nodes, a.id)).toMatchObject({
+      canIndent: false,
+      canOutdent: false,
+      canMoveUp: false,
+      canMoveDown: true,
+    });
+    expect(getNodeCapabilities(nodes, b.id)).toMatchObject({
+      canIndent: true,
+      canOutdent: false,
+      canMoveUp: true,
+      canMoveDown: true,
+      hasChildren: true,
+    });
+
+    nodes = moveNodeSibling(nodes, b.id, 'up').nodes;
+    expect(nodes.map((n) => n.id)).toEqual([b.id, a.id, c.id]);
+    expect(nodes[0].children[0].text).toBe('子项');
+
+    nodes = moveNodeSibling(nodes, b.id, 'down').nodes;
+    expect(nodes.map((n) => n.id)).toEqual([a.id, b.id, c.id]);
   });
 });
 

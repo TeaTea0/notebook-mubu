@@ -35,7 +35,7 @@ function createMockGitHubFetch(initialFiles: MockFile[] = []) {
     const method = (init?.method ?? 'GET').toUpperCase();
 
     // Repo info check
-    if (url.endsWith('/repos/tt-user/my-notes') && method === 'GET') {
+    if (url.includes('/repos/tt-user/my-notes') && !url.includes('/contents/') && method === 'GET') {
       return new Response(
         JSON.stringify({
           full_name: 'tt-user/my-notes',
@@ -335,5 +335,86 @@ describe('githubSync core engine', () => {
     expect(
       welcomeOnPhone?.nodes.some((n) => n.text === 'Mac 端新增的真实笔记内容'),
     ).toBe(true);
+  });
+
+  it('does not create false conflict copies when only updatedAt timestamp differs (e.g. fold/expand)', async () => {
+    const docV1: NoteDocument = {
+      id: 'doc_sunzi',
+      title: '孙子兵法',
+      createdAt: '2026-12-23T00:00:00.000Z',
+      updatedAt: '2026-12-23T07:37:00.000Z',
+      nodes: [createNode('始计篇', [createNode('道：上下同欲者胜')])],
+    };
+
+    const docRemoteSameContentNewTime: NoteDocument = {
+      ...docV1,
+      updatedAt: '2026-12-23T07:38:00.000Z',
+    };
+
+    const docLocalSameContentNewerTime: NoteDocument = {
+      ...docV1,
+      updatedAt: '2026-12-23T19:48:00.000Z',
+    };
+
+    const { mockFetch, store } = createMockGitHubFetch([
+      {
+        path: 'notes/孙子兵法--doc_sunzi.md',
+        sha: 'sha_remote_2',
+        content: serializeMarkdownDocument(docRemoteSameContentNewTime),
+      },
+    ]);
+
+    const res = await syncNotesWithGitHub({
+      config: BASE_CONFIG,
+      localDocs: [docLocalSameContentNewerTime],
+      metadata: {
+        doc_sunzi: {
+          path: 'notes/孙子兵法--doc_sunzi.md',
+          sha: 'sha_remote_1',
+          lastSyncedContent: serializeMarkdownDocument(docV1),
+        },
+      },
+      fetchImpl: mockFetch,
+    });
+
+    expect(res.summary.conflicts).toBe(0);
+    expect(res.summary.pushed).toBe(0);
+    expect(res.docs).toHaveLength(1);
+    expect(store.size).toBe(1);
+  });
+
+  it('bypasses 60s cache with _t param and skips vanished 404 files gracefully during pull', async () => {
+    const requestedUrls: string[] = [];
+    const flakyFetch: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      requestedUrls.push(url);
+      // Stale listing includes a file that was just deleted on GitHub
+      if (url.includes('/contents/notes?ref=')) {
+        return new Response(
+          JSON.stringify([
+            {
+              name: '已删除的旧副本.md',
+              path: 'notes/已删除的旧副本.md',
+              sha: 'sha_gone',
+              type: 'file',
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      // Fetching that vanished file returns 404
+      return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
+    };
+
+    const res = await syncNotesWithGitHub({
+      config: BASE_CONFIG,
+      localDocs: [],
+      metadata: {},
+      fetchImpl: flakyFetch,
+    });
+
+    expect(requestedUrls.every((u) => u.includes('_t='))).toBe(true);
+    expect(res.docs).toHaveLength(0);
+    expect(res.summary.pulled).toBe(0);
   });
 });
