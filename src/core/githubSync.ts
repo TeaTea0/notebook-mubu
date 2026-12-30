@@ -149,7 +149,8 @@ function isUntouchedSampleDoc(doc: NoteDocument): boolean {
  * and YAML quoting styles, so UI-only actions (like fold/expand) never cause false conflicts.
  */
 export function getDocumentFingerprint(doc: NoteDocument): string {
-  return `${doc.title.trim()}\n${serializeNodesAsList(doc.nodes)}`;
+  const folder = doc.folder?.trim() ?? '';
+  return `${folder}\n${doc.title.trim()}\n${serializeNodesAsList(doc.nodes)}`;
 }
 
 export function getMarkdownFingerprint(rawMarkdown: string): string {

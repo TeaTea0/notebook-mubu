@@ -34,6 +34,7 @@ function useIsMobileViewport() {
 export function App() {
   const {
     docs,
+    folders,
     deletedDocIds,
     activeDoc,
     focusNodeId,
@@ -48,8 +49,13 @@ export function App() {
     setViewMode,
     setDiagramTheme,
     createDocument,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    moveDocumentToFolder,
     importMarkdownBatch,
     quickCapture,
+    openOrCreateInbox,
     deleteDocument,
     renameDocument,
     updateActiveNodes,
@@ -127,12 +133,22 @@ export function App() {
       {!isMobile && desktopSidebarOpen && (
         <Sidebar
           docs={docs}
+          folders={folders}
           activeDocId={activeDoc.id}
+          inboxDoc={inboxDoc}
           syncStatus={sync.status}
           syncRepoLabel={syncRepoLabel}
           onSelectDoc={selectDoc}
-          onCreateDoc={() => createDocument()}
+          onOpenInbox={openOrCreateInbox}
+          onQuickCaptureInbox={(text) => {
+            quickCapture(text, 'inbox');
+          }}
+          onCreateDoc={(folder) => createDocument(undefined, folder)}
           onDeleteDoc={deleteDocument}
+          onCreateFolder={createFolder}
+          onRenameFolder={renameFolder}
+          onDeleteFolder={deleteFolder}
+          onMoveDocToFolder={moveDocumentToFolder}
           onOpenImport={() => setImportOpen(true)}
           onOpenSync={() => setSyncOpen(true)}
         />
@@ -147,7 +163,9 @@ export function App() {
           <div onClick={(e) => e.stopPropagation()} className="h-full">
             <Sidebar
               docs={docs}
+              folders={folders}
               activeDocId={activeDoc.id}
+              inboxDoc={inboxDoc}
               syncStatus={sync.status}
               syncRepoLabel={syncRepoLabel}
               isMobileDrawer
@@ -155,11 +173,22 @@ export function App() {
                 selectDoc(id);
                 setMobileTab('outline');
               }}
-              onCreateDoc={() => {
-                createDocument();
+              onOpenInbox={() => {
+                openOrCreateInbox();
+                setMobileTab('outline');
+              }}
+              onQuickCaptureInbox={(text) => {
+                quickCapture(text, 'inbox');
+              }}
+              onCreateDoc={(folder) => {
+                createDocument(undefined, folder);
                 setMobileTab('outline');
               }}
               onDeleteDoc={deleteDocument}
+              onCreateFolder={createFolder}
+              onRenameFolder={renameFolder}
+              onDeleteFolder={deleteFolder}
+              onMoveDocToFolder={moveDocumentToFolder}
               onOpenImport={() => setImportOpen(true)}
               onOpenSync={() => setSyncOpen(true)}
               onCloseMobile={() => setMobileDrawerOpen(false)}
@@ -202,17 +231,26 @@ export function App() {
               <section className="min-w-0 flex-1">
                 <MobileDocsList
                   docs={docs}
+                  folders={folders}
                   activeDocId={activeDoc.id}
+                  inboxDoc={inboxDoc}
                   theme={diagramTheme}
                   onSelectDoc={(id) => {
                     selectDoc(id);
                     setMobileTab('outline');
                   }}
-                  onCreateDoc={() => {
-                    createDocument();
+                  onOpenInbox={() => {
+                    openOrCreateInbox();
+                    setMobileTab('outline');
+                  }}
+                  onCreateDoc={(folder) => {
+                    createDocument(undefined, folder);
                     setMobileTab('outline');
                   }}
                   onDeleteDoc={deleteDocument}
+                  onCreateFolder={createFolder}
+                  onDeleteFolder={deleteFolder}
+                  onMoveDocToFolder={moveDocumentToFolder}
                   onOpenImport={() => setImportOpen(true)}
                 />
               </section>

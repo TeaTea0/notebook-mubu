@@ -61,14 +61,21 @@ export function serializeNodesAsList(nodes: OutlineNode[], depth = 0): string {
 }
 
 export function serializeMarkdownDocument(doc: NoteDocument): string {
-  const frontmatter = [
+  const fmLines = [
     '---',
     `id: ${escapeYamlString(doc.id)}`,
     `title: ${escapeYamlString(doc.title)}`,
+  ];
+  const cleanFolder = doc.folder?.trim();
+  if (cleanFolder) {
+    fmLines.push(`folder: ${escapeYamlString(cleanFolder)}`);
+  }
+  fmLines.push(
     `createdAt: ${escapeYamlString(doc.createdAt)}`,
     `updatedAt: ${escapeYamlString(doc.updatedAt)}`,
     '---',
-  ].join('\n');
+  );
+  const frontmatter = fmLines.join('\n');
 
   const body = serializeNodesAsList(doc.nodes);
   return body ? `${frontmatter}\n\n${body}\n` : `${frontmatter}\n`;
@@ -80,6 +87,7 @@ export function parseMarkdownDocument(raw: string, fallbackId?: string): NoteDoc
 
   let id = fallbackId ?? generateId('doc');
   let title = '未命名笔记';
+  let folder: string | undefined;
   let createdAt = now;
   let updatedAt = now;
   let body = normalized;
@@ -99,6 +107,7 @@ export function parseMarkdownDocument(raw: string, fallbackId?: string): NoteDoc
         title = val;
         hasExplicitTitle = true;
       }
+      if (key === 'folder' && val) folder = val.trim() || undefined;
       if (key === 'createdAt' && val) createdAt = val;
       if (key === 'updatedAt' && val) updatedAt = val;
     }
@@ -106,9 +115,28 @@ export function parseMarkdownDocument(raw: string, fallbackId?: string): NoteDoc
 
   const lines = body.split('\n');
   const rootNodes: OutlineNode[] = [];
+  // Count H1 headings outside code fences so multi-chapter `# Chapter 1 / # Chapter 2`
+  // files preserve all H1s as level-1 outline nodes instead of swallowing the first chapter as title.
+  let h1Count = 0;
+  {
+    let fenceScan = false;
+    for (const rawLine of lines) {
+      if (rawLine.trim().startsWith('```')) {
+        fenceScan = !fenceScan;
+        continue;
+      }
+      if (!fenceScan && /^#\s+\S/.test(rawLine)) {
+        h1Count += 1;
+      }
+    }
+  }
+
   // Track heading hierarchy (## -> level 2, ### -> level 3, ...) separately from list indentation
   const headingStack: Array<{ level: number; node: OutlineNode }> = [];
   const listStack: Array<{ indent: number; node: OutlineNode }> = [];
+  // When a document uses plain text lines as section headers directly above top-level `- ` bullets
+  // (common in Mubu / Word plain-outline exports), nest those bullets beneath that plain header.
+  let rootPlainParent: OutlineNode | null = null;
 
   let inFence = false;
   let fenceBuffer: string[] = [];
@@ -154,8 +182,8 @@ export function parseMarkdownDocument(raw: string, fallbackId?: string): NoteDoc
       const level = headingMatch[1].length;
       const headingText = headingMatch[2].trim();
 
-      // First H1 acts as document title when no title was specified in frontmatter
-      if (level === 1 && !hasExplicitTitle && rootNodes.length === 0) {
+      // First H1 acts as document title only when it is the sole H1 and no frontmatter title exists
+      if (level === 1 && !hasExplicitTitle && rootNodes.length === 0 && h1Count === 1) {
         title = headingText;
         hasExplicitTitle = true;
         continue;
@@ -172,6 +200,7 @@ export function parseMarkdownDocument(raw: string, fallbackId?: string): NoteDoc
       }
       headingStack.push({ level, node });
       listStack.length = 0;
+      rootPlainParent = null;
       continue;
     }
 
@@ -194,6 +223,8 @@ export function parseMarkdownDocument(raw: string, fallbackId?: string): NoteDoc
         const headingParent = getCurrentHeadingParent();
         if (headingParent) {
           headingParent.children.push(node);
+        } else if (rootPlainParent) {
+          rootPlainParent.children.push(node);
         } else {
           rootNodes.push(node);
         }
@@ -203,13 +234,16 @@ export function parseMarkdownDocument(raw: string, fallbackId?: string): NoteDoc
     }
 
     // Blockquotes (> text) or regular paragraphs attach cleanly under current heading
+    const isBlockquote = /^>\s?/.test(trimmed);
     const cleanParagraph = trimmed.replace(/^>\s?/, '');
     const paragraphNode = createNode(cleanParagraph);
     const headingParent = getCurrentHeadingParent();
     if (headingParent) {
       headingParent.children.push(paragraphNode);
+      rootPlainParent = null;
     } else {
       rootNodes.push(paragraphNode);
+      rootPlainParent = isBlockquote ? null : paragraphNode;
     }
     listStack.length = 0;
   }
@@ -221,6 +255,7 @@ export function parseMarkdownDocument(raw: string, fallbackId?: string): NoteDoc
   return {
     id,
     title,
+    ...(folder ? { folder } : {}),
     createdAt,
     updatedAt,
     nodes: rootNodes,

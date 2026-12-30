@@ -6,6 +6,7 @@ import type { DiagramThemeId, NoteDocument, OutlineNode, ViewMode } from '../cor
 
 const STORAGE_KEY = 'notebook_mubu_docs_v1';
 const DELETED_IDS_KEY = 'notebook_mubu_deleted_ids_v1';
+const FOLDERS_KEY = 'notebook_mubu_folders_v1';
 const MAX_HISTORY = 60;
 
 interface HistoryState {
@@ -38,8 +39,22 @@ function loadDeletedIds(): string[] {
   }
 }
 
+function loadCustomFolders(): string[] {
+  try {
+    const raw = localStorage.getItem(FOLDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as string[];
+    return Array.isArray(parsed)
+      ? parsed.map((f) => String(f).trim()).filter(Boolean)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 export function useNotesStore() {
   const [docs, setDocs] = useState<NoteDocument[]>(() => loadInitialDocs());
+  const [customFolders, setCustomFolders] = useState<string[]>(() => loadCustomFolders());
   const [deletedDocIds, setDeletedDocIds] = useState<string[]>(() => loadDeletedIds());
   const [activeDocId, setActiveDocId] = useState<string>(() => docs[0]?.id ?? '');
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
@@ -57,11 +72,40 @@ export function useNotesStore() {
 
   useEffect(() => {
     try {
+      localStorage.setItem(FOLDERS_KEY, JSON.stringify(customFolders));
+    } catch {
+      // Ignore storage quota errors gracefully
+    }
+  }, [customFolders]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(deletedDocIds));
     } catch {
       // Ignore storage quota errors gracefully
     }
   }, [deletedDocIds]);
+
+  // Unified folder list: explicit custom folders + any folder present in synced documents
+  const folders = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const f of customFolders) {
+      const clean = f.trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        list.push(clean);
+      }
+    }
+    for (const doc of docs) {
+      const clean = doc.folder?.trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        list.push(clean);
+      }
+    }
+    return list;
+  }, [customFolders, docs]);
 
   const activeDoc = useMemo(
     () => docs.find((d) => d.id === activeDocId) ?? docs[0] ?? null,
@@ -80,11 +124,13 @@ export function useNotesStore() {
     setFocusNodeId(null);
   }, []);
 
-  const createDocument = useCallback((title = '未命名笔记') => {
+  const createDocument = useCallback((title = '未命名笔记', folder?: string) => {
     const now = new Date().toISOString();
+    const cleanFolder = folder?.trim() || undefined;
     const newDoc: NoteDocument = {
       id: generateId('doc'),
       title,
+      ...(cleanFolder ? { folder: cleanFolder } : {}),
       createdAt: now,
       updatedAt: now,
       nodes: [createNode('')],
@@ -93,6 +139,63 @@ export function useNotesStore() {
     setActiveDocId(newDoc.id);
     setFocusNodeId(null);
     return newDoc;
+  }, []);
+
+  const createFolder = useCallback((name: string): string | null => {
+    const clean = name.trim();
+    if (!clean) return null;
+    setCustomFolders((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    return clean;
+  }, []);
+
+  const renameFolder = useCallback((oldName: string, newName: string) => {
+    const cleanNew = newName.trim();
+    if (!cleanNew || cleanNew === oldName) return;
+    const now = new Date().toISOString();
+    setCustomFolders((prev) => {
+      const mapped = prev.map((f) => (f === oldName ? cleanNew : f));
+      if (!mapped.includes(cleanNew)) mapped.push(cleanNew);
+      return Array.from(new Set(mapped));
+    });
+    setDocs((prev) =>
+      prev.map((d) =>
+        d.folder === oldName ? { ...d, folder: cleanNew, updatedAt: now } : d,
+      ),
+    );
+  }, []);
+
+  const deleteFolder = useCallback((name: string) => {
+    const now = new Date().toISOString();
+    setCustomFolders((prev) => prev.filter((f) => f !== name));
+    setDocs((prev) =>
+      prev.map((d) => {
+        if (d.folder !== name) return d;
+        const next = { ...d, updatedAt: now };
+        delete next.folder;
+        return next;
+      }),
+    );
+  }, []);
+
+  const moveDocumentToFolder = useCallback((docId: string, folder?: string) => {
+    const clean = folder?.trim() || undefined;
+    const now = new Date().toISOString();
+    if (clean) {
+      setCustomFolders((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    }
+    setDocs((prev) =>
+      prev.map((d) => {
+        if (d.id !== docId) return d;
+        if ((d.folder?.trim() || undefined) === clean) return d;
+        const next: NoteDocument = { ...d, updatedAt: now };
+        if (clean) {
+          next.folder = clean;
+        } else {
+          delete next.folder;
+        }
+        return next;
+      }),
+    );
   }, []);
 
   const importMarkdownBatch = useCallback(
@@ -177,7 +280,6 @@ export function useNotesStore() {
         return activeDoc.id;
       }
 
-      // Target: 灵感收件箱 (find existing or create)
       const existingInbox = docs.find((d) => d.title === '灵感收件箱');
       if (existingInbox) {
         const existingClean =
@@ -208,6 +310,27 @@ export function useNotesStore() {
     },
     [activeDoc, docs],
   );
+
+  const openOrCreateInbox = useCallback(() => {
+    const existing = docs.find((d) => d.title === '灵感收件箱');
+    if (existing) {
+      setActiveDocId(existing.id);
+      setFocusNodeId(null);
+      return existing.id;
+    }
+    const now = new Date().toISOString();
+    const inboxDoc: NoteDocument = {
+      id: generateId('doc'),
+      title: '灵感收件箱',
+      createdAt: now,
+      updatedAt: now,
+      nodes: [createNode('')],
+    };
+    setDocs((prev) => [inboxDoc, ...prev]);
+    setActiveDocId(inboxDoc.id);
+    setFocusNodeId(null);
+    return inboxDoc.id;
+  }, [docs]);
 
   const deleteDocument = useCallback(
     (id: string) => {
@@ -267,7 +390,6 @@ export function useNotesStore() {
             ? {
                 ...d,
                 nodes: nextNodes,
-                // Only bump updatedAt on real content/structure edits, not view-only fold/expand
                 updatedAt: recordHistory ? new Date().toISOString() : d.updatedAt,
               }
             : d,
@@ -350,6 +472,7 @@ export function useNotesStore() {
 
   return {
     docs,
+    folders,
     deletedDocIds,
     activeDoc,
     focusNodeId,
@@ -364,8 +487,13 @@ export function useNotesStore() {
     setViewMode,
     setDiagramTheme,
     createDocument,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    moveDocumentToFolder,
     importMarkdownBatch,
     quickCapture,
+    openOrCreateInbox,
     deleteDocument,
     renameDocument,
     updateActiveNodes,

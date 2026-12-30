@@ -2,15 +2,15 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Check,
   ChevronDown,
   ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
   CornerDownRight,
   Focus,
   GripVertical,
   IndentDecrease,
   IndentIncrease,
+  ListCollapse,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -18,16 +18,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   appendChildToNode,
   backspaceAtStart,
+  captureCollapsedState,
   deleteNode,
+  expandAllInScope,
+  foldToLevel,
   getNodeCapabilities,
   getScopeChildren,
   getVisibleFlatNodes,
+  hasAnyCollapsedInScope,
   indentNode,
   insertNodeAfterOrSplit,
   moveNode,
   moveNodeSibling,
   outdentNode,
-  setAllCollapsed,
+  restoreCollapsedState,
   toggleNodeCollapsed,
   updateNodeText,
 } from '../core/outlineOps';
@@ -63,12 +67,20 @@ interface ContextMenuState {
   y: number;
 }
 
+type FoldLevelOption = 'all' | 1 | 2 | 3;
+
+interface FoldToggleSnapshot {
+  activeLevel: FoldLevelOption;
+  previousCollapsed: Record<string, boolean>;
+}
+
 interface EditorPalette {
   containerBg: string;
   titleColor: string;
   titlePlaceholder: string;
   titleBorder: string;
   textColor: string;
+  textColorRoot: string;
   textPlaceholder: string;
   rowHover: string;
   rowActive: string;
@@ -78,8 +90,9 @@ interface EditorPalette {
   iconMuted: string;
   iconHover: string;
   dotRoot: string;
+  dotRootCollapsed: string;
   dotChild: string;
-  dotCollapsed: string;
+  dotChildCollapsed: string;
   dotHaloHover: string;
   focusBanner: string;
   focusButton: string;
@@ -95,7 +108,8 @@ function getEditorPalette(theme: DiagramThemeId): EditorPalette {
       titleColor: 'text-[#f6f8fa] drop-shadow-[0_1px_10px_rgba(6,7,18,0.75)]',
       titlePlaceholder: 'placeholder:text-[#7c8994]',
       titleBorder: 'border-white/12',
-      textColor: 'text-[#f1f5f4] drop-shadow-[0_1px_6px_rgba(6,7,18,0.85)]',
+      textColor: 'text-[#dde4eb] drop-shadow-[0_1px_6px_rgba(6,7,18,0.85)]',
+      textColorRoot: 'text-[#f8fafc] drop-shadow-[0_1px_6px_rgba(6,7,18,0.85)]',
       textPlaceholder: 'placeholder:text-[#7c8994]/75',
       rowHover: 'hover:bg-[#0b1019]/42',
       rowActive: 'bg-[#0b1019]/52 ring-1 ring-[#ffd966]/22',
@@ -105,11 +119,14 @@ function getEditorPalette(theme: DiagramThemeId): EditorPalette {
       iconMuted: 'text-[#8c99a6]',
       iconHover: 'hover:bg-white/10 hover:text-[#ffd966]',
       dotRoot:
-        'h-2 w-2 bg-[#ffd966] shadow-[0_0_8px_rgba(255,217,102,0.55)] group-hover/dot:scale-125',
+        'h-[7px] w-[7px] bg-[#ffd966] shadow-[0_0_6px_rgba(255,217,102,0.45)] group-hover/dot:scale-125',
+      dotRootCollapsed:
+        'h-[6px] w-[6px] bg-[#ffd966] ring-[4px] ring-[#ffd966]/24 group-hover/dot:scale-110',
       dotChild:
-        'h-1.5 w-1.5 bg-[#bcc6ce]/85 group-hover/dot:scale-125 group-hover/dot:bg-[#ffd966]',
-      dotCollapsed: 'h-2.5 w-2.5 bg-[#ffd966] ring-3 ring-[#ffd966]/25',
-      dotHaloHover: 'hover:bg-[#ffd966]/18',
+        'h-[5px] w-[5px] bg-[#9aa7b4]/90 group-hover/dot:scale-125 group-hover/dot:bg-[#ffd966]',
+      dotChildCollapsed:
+        'h-[5px] w-[5px] bg-[#d8e1ea] ring-[4px] ring-white/15 group-hover/dot:scale-110 group-hover/dot:bg-[#ffd966]',
+      dotHaloHover: 'hover:bg-white/10',
       focusBanner: 'dusk-glass-accent border text-[#f1f5f4]',
       focusButton:
         'bg-[#ffd966]/16 text-[#ffd966] ring-1 ring-[#ffd966]/35 hover:bg-[#ffd966]/25',
@@ -128,6 +145,7 @@ function getEditorPalette(theme: DiagramThemeId): EditorPalette {
     titlePlaceholder: 'placeholder:text-stone-300',
     titleBorder: 'border-stone-200/80',
     textColor: 'text-[#292524]',
+    textColorRoot: 'text-[#1C1917]',
     textPlaceholder: 'placeholder:text-stone-400',
     rowHover: 'hover:bg-amber-900/[0.04]',
     rowActive: 'bg-orange-50/75 ring-1 ring-orange-200/80',
@@ -136,11 +154,13 @@ function getEditorPalette(theme: DiagramThemeId): EditorPalette {
     guideLine: 'border-stone-300/70 hover:border-[#C2410C]/45',
     iconMuted: 'text-stone-400',
     iconHover: 'hover:bg-stone-200/70 hover:text-[#C2410C]',
-    dotRoot: 'h-2 w-2 bg-[#C2410C] group-hover/dot:scale-125',
+    dotRoot: 'h-[7px] w-[7px] bg-[#C2410C] group-hover/dot:scale-125',
+    dotRootCollapsed: 'h-[6px] w-[6px] bg-[#C2410C] ring-[4px] ring-orange-200/90 group-hover/dot:scale-110',
     dotChild:
-      'h-1.5 w-1.5 bg-stone-500 group-hover/dot:scale-125 group-hover/dot:bg-[#C2410C]',
-    dotCollapsed: 'h-2.5 w-2.5 bg-[#C2410C] ring-3 ring-orange-200',
-    dotHaloHover: 'hover:bg-orange-100',
+      'h-[5px] w-[5px] bg-stone-400 group-hover/dot:scale-125 group-hover/dot:bg-[#C2410C]',
+    dotChildCollapsed:
+      'h-[5px] w-[5px] bg-stone-500 ring-[4px] ring-stone-300/80 group-hover/dot:scale-110 group-hover/dot:bg-[#C2410C]',
+    dotHaloHover: 'hover:bg-stone-200/60',
     focusBanner: 'border border-orange-200/80 bg-orange-50/80 text-stone-900',
     focusButton: 'bg-white text-[#C2410C] ring-1 ring-orange-200 hover:bg-orange-50',
     footerBar: 'border-t border-stone-200/90 bg-[#F5F1E8]/95 text-stone-600',
@@ -153,6 +173,7 @@ function AutoResizeTextarea({
   value,
   placeholder,
   textClassName,
+  weightClassName = 'font-normal',
   inputRef,
   onChange,
   onFocus,
@@ -164,6 +185,7 @@ function AutoResizeTextarea({
   value: string;
   placeholder?: string;
   textClassName: string;
+  weightClassName?: string;
   inputRef: (el: HTMLTextAreaElement | null) => void;
   onChange: (val: string) => void;
   onFocus: () => void;
@@ -176,7 +198,7 @@ function AutoResizeTextarea({
     <div className="grid min-w-0">
       <div
         aria-hidden="true"
-        className="invisible col-start-1 row-start-1 min-w-0 py-1 text-[15px] leading-6 break-words whitespace-pre-wrap"
+        className={`invisible col-start-1 row-start-1 min-w-0 py-1 text-[15px] leading-6 break-words whitespace-pre-wrap ${weightClassName}`}
       >
         {value ? `${value}\u200b` : '\u200b'}
       </div>
@@ -191,7 +213,7 @@ function AutoResizeTextarea({
         onKeyDown={onKeyDown}
         onCompositionStart={onCompositionStart}
         onCompositionEnd={onCompositionEnd}
-        className={`col-start-1 row-start-1 h-full w-full min-w-0 resize-none overflow-hidden bg-transparent py-1 text-[15px] leading-6 break-words focus:outline-none ${textClassName}`}
+        className={`col-start-1 row-start-1 h-full w-full min-w-0 resize-none overflow-hidden bg-transparent py-1 text-[15px] leading-6 break-words focus:outline-none ${weightClassName} ${textClassName}`}
       />
     </div>
   );
@@ -216,10 +238,92 @@ export function OutlineEditor({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [foldMenuOpen, setFoldMenuOpen] = useState(false);
+  const [foldSnapshot, setFoldSnapshot] = useState<FoldToggleSnapshot | null>(null);
   const [keyboardBarTop, setKeyboardBarTop] = useState<number | null>(null);
+  const foldMenuRef = useRef<HTMLDivElement>(null);
 
   const isDusk = theme === 'fireflies-dusk';
   const palette = useMemo(() => getEditorPalette(theme), [theme]);
+
+  // Clear fold-restore memory when switching document or zoom scope
+  useEffect(() => {
+    setFoldSnapshot(null);
+    setFoldMenuOpen(false);
+  }, [doc.id, focusNodeId]);
+
+  useEffect(() => {
+    if (!foldMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (foldMenuRef.current && !foldMenuRef.current.contains(e.target as Node)) {
+        setFoldMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFoldMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [foldMenuOpen]);
+
+  const handleToggleFoldLevel = useCallback(
+    (level: FoldLevelOption) => {
+      // Second click on the same level -> restore exact pre-fold state!
+      if (foldSnapshot && foldSnapshot.activeLevel === level) {
+        onUpdateNodes(restoreCollapsedState(doc.nodes, foldSnapshot.previousCollapsed), false);
+        setFoldSnapshot(null);
+        setFoldMenuOpen(false);
+        return;
+      }
+
+      // Preserve the original state before level-folding (so switching 1 -> 2 -> 2 still restores cleanly)
+      const baseSnapshot = foldSnapshot?.previousCollapsed ?? captureCollapsedState(doc.nodes);
+
+      if (level === 'all') {
+        const anyCollapsed = hasAnyCollapsedInScope(doc.nodes, focusNodeId);
+        if (anyCollapsed) {
+          onUpdateNodes(expandAllInScope(doc.nodes, focusNodeId), false);
+          setFoldSnapshot(null);
+        } else {
+          onUpdateNodes(foldToLevel(doc.nodes, 1, focusNodeId), false);
+          setFoldSnapshot({ activeLevel: 'all', previousCollapsed: baseSnapshot });
+        }
+        setFoldMenuOpen(false);
+        return;
+      }
+
+      onUpdateNodes(foldToLevel(doc.nodes, level, focusNodeId), false);
+      setFoldSnapshot({ activeLevel: level, previousCollapsed: baseSnapshot });
+      setFoldMenuOpen(false);
+    },
+    [doc.nodes, focusNodeId, foldSnapshot, onUpdateNodes],
+  );
+
+  // Keyboard shortcuts matching Mubu: Cmd+Alt+1 / 2 / 3 and Cmd+Alt+0 (all)
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (!((e.metaKey || e.ctrlKey) && e.altKey)) return;
+      if (e.code === 'Digit1') {
+        e.preventDefault();
+        handleToggleFoldLevel(1);
+      } else if (e.code === 'Digit2') {
+        e.preventDefault();
+        handleToggleFoldLevel(2);
+      } else if (e.code === 'Digit3') {
+        e.preventDefault();
+        handleToggleFoldLevel(3);
+      } else if (e.code === 'Digit0' || (e.shiftKey && e.code === 'Period')) {
+        e.preventDefault();
+        handleToggleFoldLevel('all');
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [handleToggleFoldLevel]);
 
   // Track iOS / mobile software keyboard via VisualViewport so the hierarchy bar floats right above it
   useEffect(() => {
@@ -565,12 +669,18 @@ export function OutlineEditor({
 
               <button
                 type="button"
-                onClick={() =>
-                  hasChildren && onUpdateNodes(toggleNodeCollapsed(doc.nodes, node.id), false)
-                }
+                onClick={() => {
+                  if (!hasChildren) return;
+                  setFoldSnapshot(null);
+                  onUpdateNodes(toggleNodeCollapsed(doc.nodes, node.id), false);
+                }}
                 title={isCollapsed ? '展开子节点' : '折叠子节点'}
                 className={`flex h-5 w-3.5 items-center justify-center rounded transition ${palette.iconMuted} ${palette.iconHover} ${
-                  hasChildren ? 'opacity-80 group-hover:opacity-100' : 'pointer-events-none opacity-0'
+                  hasChildren
+                    ? isCollapsed
+                      ? 'opacity-55 md:opacity-40 md:group-hover:opacity-100'
+                      : 'opacity-45 md:opacity-0 md:group-hover:opacity-90'
+                    : 'pointer-events-none opacity-0'
                 }`}
               >
                 {isCollapsed ? (
@@ -584,12 +694,14 @@ export function OutlineEditor({
                 type="button"
                 onClick={() => onFocusNode(node.id)}
                 title="点击聚焦到该节点"
-                className={`group/dot mr-1 flex h-5 w-4 items-center justify-center rounded-full transition ${palette.dotHaloHover}`}
+                className={`group/dot mr-1.5 flex h-5 w-4 items-center justify-center rounded-full transition ${palette.dotHaloHover}`}
               >
                 <span
                   className={`block rounded-full transition ${
                     hasChildren && isCollapsed
-                      ? palette.dotCollapsed
+                      ? depth === 0
+                        ? palette.dotRootCollapsed
+                        : palette.dotChildCollapsed
                       : depth === 0
                         ? palette.dotRoot
                         : palette.dotChild
@@ -603,7 +715,8 @@ export function OutlineEditor({
               <AutoResizeTextarea
                 value={node.text}
                 placeholder={depth === 0 ? '输入大纲内容，Tab 缩进，Enter 换行...' : '输入子项内容...'}
-                textClassName={`${palette.textColor} ${palette.textPlaceholder}`}
+                weightClassName={depth === 0 ? 'font-medium' : 'font-normal'}
+                textClassName={`${depth === 0 ? palette.textColorRoot : palette.textColor} ${palette.textPlaceholder}`}
                 inputRef={(el) => registerInputRef(node.id, el)}
                 onChange={(val) => onUpdateNodes(updateNodeText(doc.nodes, node.id, val))}
                 onFocus={() => setActiveNodeId(node.id)}
@@ -623,7 +736,7 @@ export function OutlineEditor({
 
           {/* Children subtree with vertical guide aligned directly beneath parent bullet */}
           {hasChildren && !isCollapsed && (
-            <div className={`ml-[21.5px] border-l pl-[2px] transition-colors ${palette.guideLine}`}>
+            <div className={`ml-[21.5px] border-l pl-[6px] transition-colors ${palette.guideLine}`}>
               {renderNodes(node.children, depth + 1)}
             </div>
           )}
@@ -684,23 +797,82 @@ export function OutlineEditor({
               />
             )}
 
-            <div className="flex shrink-0 items-center gap-1 pt-1">
+            {/* Mubu-style fold/expand level menu */}
+            <div ref={foldMenuRef} className="relative shrink-0 pt-1">
               <button
                 type="button"
-                onClick={() => onUpdateNodes(setAllCollapsed(doc.nodes, false), false)}
-                title="全部展开"
-                className={`rounded-md p-1.5 transition ${palette.iconMuted} ${palette.iconHover}`}
+                onClick={() => setFoldMenuOpen((o) => !o)}
+                title="展开 / 折叠主题层级"
+                className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition ${
+                  foldSnapshot
+                    ? palette.actionBtnAccent
+                    : isDusk
+                      ? 'border-white/10 bg-white/5 text-[#bcc6ce] hover:border-[#ffd966]/35 hover:text-[#ffd966]'
+                      : 'border-stone-200 bg-white text-stone-600 hover:border-orange-300 hover:text-[#C2410C]'
+                }`}
               >
-                <ChevronsUpDown className="h-4 w-4" />
+                <ListCollapse className="h-3.5 w-3.5" />
+                <span>
+                  {foldSnapshot && foldSnapshot.activeLevel !== 'all'
+                    ? `${foldSnapshot.activeLevel} 级`
+                    : '层级'}
+                </span>
+                <ChevronDown className="h-3 w-3 opacity-70" />
               </button>
-              <button
-                type="button"
-                onClick={() => onUpdateNodes(setAllCollapsed(doc.nodes, true), false)}
-                title="全部折叠"
-                className={`rounded-md p-1.5 transition ${palette.iconMuted} ${palette.iconHover}`}
-              >
-                <ChevronsDownUp className="h-4 w-4" />
-              </button>
+
+              {foldMenuOpen && (
+                <div
+                  className={`absolute top-full right-0 z-40 mt-1.5 w-52 rounded-xl border p-1.5 text-xs shadow-2xl select-none ${
+                    isDusk
+                      ? 'border-white/15 bg-[#0e1222]/96 text-[#f1f5f4] shadow-[0_20px_50px_rgba(0,0,0,0.68)] backdrop-blur-xl'
+                      : 'border-stone-200 bg-white/98 text-stone-800 shadow-xl backdrop-blur-md'
+                  }`}
+                >
+                  <div
+                    className={`px-2.5 py-1.5 text-[11px] font-medium ${
+                      isDusk ? 'text-[#7c8994]' : 'text-stone-400'
+                    }`}
+                  >
+                    展开 / 折叠主题
+                  </div>
+                  {(
+                    [
+                      { id: 'all' as const, label: '全部主题', shortcut: '⌘⌥0' },
+                      { id: 1 as const, label: '1 级主题', shortcut: '⌘⌥1' },
+                      { id: 2 as const, label: '2 级主题', shortcut: '⌘⌥2' },
+                      { id: 3 as const, label: '3 级主题', shortcut: '⌘⌥3' },
+                    ] as const
+                  ).map((item) => {
+                    const isActive = foldSnapshot?.activeLevel === item.id;
+                    return (
+                      <button
+                        key={String(item.id)}
+                        type="button"
+                        onClick={() => handleToggleFoldLevel(item.id)}
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition ${
+                          isActive
+                            ? isDusk
+                              ? 'bg-[#ffd966]/14 font-medium text-[#ffd966]'
+                              : 'bg-orange-50 font-medium text-[#C2410C]'
+                            : isDusk
+                              ? 'hover:bg-white/10 hover:text-[#ffd966]'
+                              : 'hover:bg-stone-100'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <span className="flex h-3.5 w-3.5 items-center justify-center">
+                            {isActive && <Check className="h-3.5 w-3.5" />}
+                          </span>
+                          <span>{item.label}</span>
+                        </span>
+                        <span className="font-mono text-[10px] opacity-55">
+                          {isActive ? '再点恢复' : item.shortcut}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 

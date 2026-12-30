@@ -93,6 +93,95 @@ export function setAllCollapsed(nodes: OutlineNode[], collapsed: boolean): Outli
   );
 }
 
+/**
+ * Snapshot collapsed state of every node in the tree so a second click on the same
+ * fold level restores the exact pre-fold expansion state (Mubu behavior).
+ */
+export function captureCollapsedState(nodes: OutlineNode[]): Record<string, boolean> {
+  const snapshot: Record<string, boolean> = {};
+  function walk(list: OutlineNode[]) {
+    for (const node of list) {
+      if (node.children.length > 0) {
+        snapshot[node.id] = Boolean(node.collapsed);
+        walk(node.children);
+      }
+    }
+  }
+  walk(nodes);
+  return snapshot;
+}
+
+export function restoreCollapsedState(
+  nodes: OutlineNode[],
+  snapshot: Record<string, boolean>,
+): OutlineNode[] {
+  return mapTree(nodes, (node) => {
+    if (node.children.length === 0) return node;
+    const saved = snapshot[node.id];
+    if (saved === undefined) return node;
+    return { ...node, collapsed: saved };
+  });
+}
+
+/**
+ * Fold nodes within current view scope down to `maxVisibleLevel` (1 = show only level-1,
+ * 2 = expand level-1 and fold level-2, 3 = expand level-1..2 and fold level-3).
+ */
+export function foldToLevel(
+  nodes: OutlineNode[],
+  maxVisibleLevel: 1 | 2 | 3,
+  rootNodeId?: string | null,
+): OutlineNode[] {
+  function applyFold(list: OutlineNode[], currentLevel: number): OutlineNode[] {
+    return list.map((node) => {
+      if (node.children.length === 0) return node;
+      const shouldCollapse = currentLevel >= maxVisibleLevel;
+      return {
+        ...node,
+        collapsed: shouldCollapse,
+        children: applyFold(node.children, currentLevel + 1),
+      };
+    });
+  }
+
+  if (!rootNodeId) {
+    return applyFold(nodes, 1);
+  }
+
+  return mapTree(nodes, (node) =>
+    node.id === rootNodeId ? { ...node, children: applyFold(node.children, 1) } : node,
+  );
+}
+
+export function hasAnyCollapsedInScope(
+  nodes: OutlineNode[],
+  rootNodeId?: string | null,
+): boolean {
+  const scope = getScopeChildren(nodes, rootNodeId);
+  function check(list: OutlineNode[]): boolean {
+    for (const node of list) {
+      if (node.children.length > 0 && node.collapsed) return true;
+      if (check(node.children)) return true;
+    }
+    return false;
+  }
+  return check(scope);
+}
+
+export function expandAllInScope(
+  nodes: OutlineNode[],
+  rootNodeId?: string | null,
+): OutlineNode[] {
+  if (!rootNodeId) {
+    return setAllCollapsed(nodes, false);
+  }
+  return mapTree(nodes, (node) =>
+    node.id === rootNodeId
+      ? { ...node, children: setAllCollapsed(node.children, false) }
+      : node,
+  );
+}
+
 export function appendChildToNode(
   nodes: OutlineNode[],
   parentId: string | null,

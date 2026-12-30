@@ -8,6 +8,7 @@ export interface OutlineNode {
 export interface NoteDocument {
   id: string;
   title: string;
+  folder?: string;
   createdAt: string;
   updatedAt: string;
   nodes: OutlineNode[];

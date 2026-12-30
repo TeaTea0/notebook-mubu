@@ -7,14 +7,19 @@ import {
 } from '../src/core/markdown';
 import {
   backspaceAtStart,
+  captureCollapsedState,
+  expandAllInScope,
   findNodePath,
+  foldToLevel,
   getNodeCapabilities,
   getVisibleFlatNodes,
+  hasAnyCollapsedInScope,
   indentNode,
   insertNodeAfterOrSplit,
   moveNode,
   moveNodeSibling,
   outdentNode,
+  restoreCollapsedState,
   toggleNodeCollapsed,
 } from '../src/core/outlineOps';
 import {
@@ -55,6 +60,23 @@ updatedAt: 2026-12-22T00:00:00.000Z
     expect(reparsed.nodes[1].text).toBe('第二章');
   });
 
+  it('round-trips optional folder metadata in YAML frontmatter', () => {
+    const doc: NoteDocument = {
+      id: 'doc_folder_test',
+      title: '孙子兵法',
+      folder: '底层认知',
+      createdAt: '2026-12-30T00:00:00.000Z',
+      updatedAt: '2026-12-30T00:00:00.000Z',
+      nodes: [createNode('计篇第一')],
+    };
+
+    const md = serializeMarkdownDocument(doc);
+    expect(md).toContain('folder: 底层认知');
+    const parsed = parseMarkdownDocument(md);
+    expect(parsed.folder).toBe('底层认知');
+    expect(parsed.title).toBe('孙子兵法');
+  });
+
   it('parses heading-based Markdown articles with mixed lists and paragraphs', () => {
     const article = `# 微习惯养成指南
 
@@ -87,6 +109,39 @@ updatedAt: 2026-12-22T00:00:00.000Z
       '每天只做 1 个俯卧撑',
       '读 1 页书',
     ]);
+  });
+
+  it('preserves multi-H1 chapter structure and nests bullets under plain root headers', () => {
+    const multiH1 = `# 计篇第一
+## 孙子兵法的价值观
+- 孙子兵法是以实力取胜的书
+
+# 作战第二
+## 孙子的思想是“求全”
+`;
+    const docMulti = parseMarkdownDocument(multiH1);
+    expect(docMulti.nodes.map((n) => n.text)).toEqual(['计篇第一', '作战第二']);
+    expect(docMulti.nodes[0].children[0].text).toBe('孙子兵法的价值观');
+    expect(docMulti.nodes[0].children[0].children[0].text).toBe('孙子兵法是以实力取胜的书');
+
+    const plainHeaderWithBullets = `# 孙子兵法
+
+计篇第一
+- 孙子兵法的价值观，对计的理解
+  - 孙子兵法是以实力取胜的书
+- 孙子的敬畏之心
+
+作战第二
+- 孙子的思想是“求全”
+`;
+    const docPlain = parseMarkdownDocument(plainHeaderWithBullets);
+    expect(docPlain.title).toBe('孙子兵法');
+    expect(docPlain.nodes.map((n) => n.text)).toEqual(['计篇第一', '作战第二']);
+    expect(docPlain.nodes[0].children.map((n) => n.text)).toEqual([
+      '孙子兵法的价值观，对计的理解',
+      '孙子的敬畏之心',
+    ]);
+    expect(docPlain.nodes[0].children[0].children[0].text).toBe('孙子兵法是以实力取胜的书');
   });
 
   it('handles blank input safely with one empty root node', () => {
@@ -242,6 +297,57 @@ describe('outline tree operations', () => {
 
     nodes = moveNodeSibling(nodes, b.id, 'down').nodes;
     expect(nodes.map((n) => n.id)).toEqual([a.id, b.id, c.id]);
+  });
+
+  it('folds to level 1/2/3 and restores exact pre-fold collapsed state', () => {
+    const l4 = createNode('四级节点');
+    const l3 = createNode('三级节点', [l4]);
+    const l2a = createNode('二级 A', [l3]);
+    const l2b = createNode('二级 B', [createNode('三级 B')]);
+    l2b.collapsed = true; // pre-existing manual collapsed state
+    const l1 = createNode('一级节点', [l2a, l2b]);
+    const tree = [l1];
+
+    const snapshot = captureCollapsedState(tree);
+    expect(snapshot[l1.id]).toBe(false);
+    expect(snapshot[l2a.id]).toBe(false);
+    expect(snapshot[l2b.id]).toBe(true);
+
+    // Fold to level 1 -> only level 1 visible
+    const folded1 = foldToLevel(tree, 1);
+    expect(getVisibleFlatNodes(folded1).map((i) => i.node.text)).toEqual(['一级节点']);
+    expect(hasAnyCollapsedInScope(folded1)).toBe(true);
+
+    // Fold to level 2 -> level 1 expanded, level 2 nodes collapsed
+    const folded2 = foldToLevel(tree, 2);
+    expect(getVisibleFlatNodes(folded2).map((i) => i.node.text)).toEqual([
+      '一级节点',
+      '二级 A',
+      '二级 B',
+    ]);
+    expect(folded2[0].collapsed).toBe(false);
+    expect(folded2[0].children[0].collapsed).toBe(true);
+
+    // Fold to level 3 -> level 1 & 2 expanded, level 3 collapsed
+    const folded3 = foldToLevel(tree, 3);
+    expect(getVisibleFlatNodes(folded3).map((i) => i.node.text)).toEqual([
+      '一级节点',
+      '二级 A',
+      '三级节点',
+      '二级 B',
+      '三级 B',
+    ]);
+    expect(folded3[0].children[0].children[0].collapsed).toBe(true);
+
+    // Restore exact snapshot -> l2a expanded again, l2b stays collapsed!
+    const restored = restoreCollapsedState(folded1, snapshot);
+    expect(restored[0].collapsed).toBe(false);
+    expect(restored[0].children[0].collapsed).toBe(false);
+    expect(restored[0].children[1].collapsed).toBe(true);
+
+    // Expand all clears collapsed flags
+    const expanded = expandAllInScope(folded1);
+    expect(hasAnyCollapsedInScope(expanded)).toBe(false);
   });
 });
 
