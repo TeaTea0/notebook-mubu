@@ -66,6 +66,7 @@ export function App() {
 
   const sync = useGitHubSync({
     docs,
+    folders,
     deletedDocIds,
     onApplySynced: applySyncedDocs,
   });

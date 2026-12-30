@@ -1,10 +1,13 @@
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Clock,
   FileText,
   FileUp,
   Folder,
   FolderInput,
+  FolderOpen,
   FolderPlus,
   Inbox,
   Plus,
@@ -31,7 +34,7 @@ interface MobileDocsListProps {
   onOpenImport: () => void;
 }
 
-type FolderFilter = '__all__' | '__recent__' | '__unfiled__' | string;
+type MobileSection = 'all' | 'recent';
 
 function nodeMatchesQuery(nodes: OutlineNode[], query: string): boolean {
   for (const n of nodes) {
@@ -67,75 +70,256 @@ export function MobileDocsList({
   onOpenImport,
 }: MobileDocsListProps) {
   const [query, setQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState<FolderFilter>('__all__');
+  const [section, setSection] = useState<MobileSection>('all');
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<string | null>(null);
   const [movingDocId, setMovingDocId] = useState<string | null>(null);
 
   const isDusk = theme === 'fireflies-dusk';
+  const isSearching = query.trim().length > 0;
 
   const inboxCount = useMemo(() => {
     if (!inboxDoc) return 0;
     return inboxDoc.nodes.filter((n) => n.text.trim() !== '' || n.children.length > 0).length;
   }, [inboxDoc]);
 
-  const effectiveFilter =
-    activeFilter === '__all__' ||
-    activeFilter === '__recent__' ||
-    activeFilter === '__unfiled__' ||
-    folders.includes(activeFilter)
-      ? activeFilter
-      : '__all__';
-
-  const filteredDocs = useMemo(() => {
+  const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = docs.filter((doc) => {
-      const folder = doc.folder?.trim();
-      if (effectiveFilter === '__unfiled__' && folder) return false;
-      if (
-        effectiveFilter !== '__all__' &&
-        effectiveFilter !== '__recent__' &&
-        effectiveFilter !== '__unfiled__' &&
-        folder !== effectiveFilter
-      ) {
-        return false;
-      }
-      if (!q) return true;
-      return (
+    if (!q) return [];
+    return docs.filter(
+      (doc) =>
         doc.title.toLowerCase().includes(q) ||
-        (folder?.toLowerCase().includes(q) ?? false) ||
-        nodeMatchesQuery(doc.nodes, q)
-      );
-    });
-    if (effectiveFilter === '__recent__') {
-      return [...list].sort(
-        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-      );
+        (doc.folder?.toLowerCase().includes(q) ?? false) ||
+        nodeMatchesQuery(doc.nodes, q),
+    );
+  }, [docs, query]);
+
+  const recentDocs = useMemo(() => {
+    return [...docs].sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
+  }, [docs]);
+
+  const docsByFolder = useMemo(() => {
+    const grouped = new Map<string, NoteDocument[]>();
+    for (const f of folders) grouped.set(f, []);
+    const unfiled: NoteDocument[] = [];
+
+    for (const doc of docs) {
+      const f = doc.folder?.trim();
+      if (f && grouped.has(f)) {
+        grouped.get(f)!.push(doc);
+      } else if (!inboxDoc || doc.id !== inboxDoc.id) {
+        unfiled.push(doc);
+      }
     }
-    return list;
-  }, [docs, effectiveFilter, query]);
+    return { grouped, unfiled };
+  }, [docs, folders, inboxDoc]);
 
   const submitFolder = () => {
     const clean = newFolderName.trim();
     if (clean) {
       onCreateFolder(clean);
-      setActiveFilter(clean);
+      setSection('all');
     }
     setNewFolderName('');
     setCreatingFolder(false);
+  };
+
+  const toggleFolder = (name: string) => {
+    setCollapsedFolders((prev) => ({ ...prev, [name]: !prev[name] }));
   };
 
   const containerClass = isDusk
     ? 'bg-[#060712]/16 text-[#f1f5f4]'
     : 'bg-[#FBF9F5] text-stone-900';
 
-  const activeFolderForCreate =
-    effectiveFilter !== '__all__' &&
-    effectiveFilter !== '__recent__' &&
-    effectiveFilter !== '__unfiled__'
-      ? effectiveFilter
-      : undefined;
+  const renderDocCard = (doc: NoteDocument, nested = false) => {
+    const isActive = doc.id === activeDocId;
+    const isConfirming = confirmDeleteId === doc.id;
+    const isMoving = movingDocId === doc.id;
+    const previewLine = doc.nodes.find((n) => n.text.trim())?.text ?? '';
+
+    return (
+      <div
+        key={doc.id}
+        onClick={() => {
+          setConfirmDeleteId(null);
+          setMovingDocId(null);
+          onSelectDoc(doc.id);
+        }}
+        className={`cursor-pointer rounded-2xl border transition ${
+          nested ? 'px-3.5 py-2.5' : 'px-4 py-3'
+        } ${
+          isDusk
+            ? isActive
+              ? 'dusk-glass-accent border text-[#f1f5f4]'
+              : 'dusk-glass border text-[#f1f5f4] hover:border-white/20'
+            : isActive
+              ? 'border-orange-300 bg-orange-50/70 text-stone-900'
+              : 'border-stone-200/90 bg-white text-stone-900 shadow-2xs'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <FileText
+                className={`h-4 w-4 shrink-0 ${
+                  isActive
+                    ? isDusk
+                      ? 'text-[#ffd966]'
+                      : 'text-[#C2410C]'
+                    : isDusk
+                      ? 'text-[#8c99a6]'
+                      : 'text-stone-400'
+                }`}
+              />
+              <span className="truncate text-[14px] font-semibold">
+                {doc.title || '未命名笔记'}
+              </span>
+            </div>
+            {previewLine && !nested && (
+              <p
+                className={`mt-1 truncate pl-6 text-xs ${
+                  isDusk ? 'text-[#bcc6ce]' : 'text-stone-500'
+                }`}
+              >
+                {previewLine}
+              </p>
+            )}
+            <div
+              className={`mt-1 flex flex-wrap items-center gap-2 pl-6 text-[11px] ${
+                isDusk ? 'text-[#7c8994]' : 'text-stone-400'
+              }`}
+            >
+              {doc.folder && !nested && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] ${
+                    isDusk
+                      ? 'bg-white/8 text-[#ffd966]'
+                      : 'bg-orange-100/70 text-[#C2410C]'
+                  }`}
+                >
+                  <Folder className="h-2.5 w-2.5" />
+                  {doc.folder}
+                </span>
+              )}
+              <span>{countOutlineNodes(doc.nodes)} 个节点</span>
+              <span>·</span>
+              <span>{formatShortTime(doc.updatedAt)}</span>
+            </div>
+          </div>
+
+          {isConfirming ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setConfirmDeleteId(null);
+                onDeleteDoc(doc.id);
+              }}
+              className="shrink-0 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-medium text-white"
+            >
+              确认删
+            </button>
+          ) : (
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                title="归档到文件夹"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setConfirmDeleteId(null);
+                  setMovingDocId((curr) => (curr === doc.id ? null : doc.id));
+                }}
+                className={`rounded-lg p-1.5 transition ${
+                  isDusk
+                    ? 'text-[#8c99a6] hover:bg-white/10 hover:text-[#ffd966]'
+                    : 'text-stone-400 hover:bg-stone-100 hover:text-[#C2410C]'
+                }`}
+              >
+                <FolderInput className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                title="删除笔记"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMovingDocId(null);
+                  setConfirmDeleteId(doc.id);
+                }}
+                className={`rounded-lg p-1.5 transition ${
+                  isDusk
+                    ? 'text-[#7c8994] hover:bg-white/10 hover:text-rose-400'
+                    : 'text-stone-400 hover:bg-stone-100 hover:text-rose-600'
+                }`}
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Inline folder picker */}
+        {isMoving && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`mt-2.5 flex flex-wrap items-center gap-1.5 border-t pt-2.5 ${
+              isDusk ? 'border-white/10' : 'border-stone-200/80'
+            }`}
+          >
+            <span className="text-[11px] opacity-65">归档至：</span>
+            {folders.map((folderName) => {
+              const selected = doc.folder === folderName;
+              return (
+                <button
+                  key={folderName}
+                  type="button"
+                  onClick={() => {
+                    onMoveDocToFolder(doc.id, folderName);
+                    setMovingDocId(null);
+                  }}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs ${
+                    selected
+                      ? isDusk
+                        ? 'border-[#ffd966]/45 bg-[#ffd966]/16 text-[#ffd966]'
+                        : 'border-orange-300 bg-orange-50 text-[#C2410C]'
+                      : isDusk
+                        ? 'border-white/12 bg-white/6 text-[#f1f5f4]'
+                        : 'border-stone-200 bg-stone-50 text-stone-700'
+                  }`}
+                >
+                  {selected && <Check className="h-3 w-3" />}
+                  {folderName}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                onMoveDocToFolder(doc.id, undefined);
+                setMovingDocId(null);
+              }}
+              className={`rounded-lg border px-2 py-1 text-xs ${
+                !doc.folder
+                  ? isDusk
+                    ? 'border-[#ffd966]/45 bg-[#ffd966]/16 text-[#ffd966]'
+                    : 'border-orange-300 bg-orange-50 text-[#C2410C]'
+                  : isDusk
+                    ? 'border-white/12 bg-white/5 text-[#bcc6ce]'
+                    : 'border-stone-200 text-stone-500'
+              }`}
+            >
+              未归档
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className={`flex h-full flex-col overflow-y-auto px-4 pt-4 pb-24 ${containerClass}`}>
@@ -163,7 +347,7 @@ export function MobileDocsList({
             </button>
             <button
               type="button"
-              onClick={() => onCreateDoc(activeFolderForCreate)}
+              onClick={() => onCreateDoc()}
               className={`flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold transition active:scale-[0.98] ${
                 isDusk
                   ? 'bg-[#ffd966] text-[#0b0f20] hover:bg-[#ffe38a]'
@@ -196,324 +380,286 @@ export function MobileDocsList({
           />
         </div>
 
-        {/* Pinned 灵感收件箱 entry */}
-        <button
-          type="button"
-          onClick={onOpenInbox}
-          className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition ${
-            isDusk
-              ? 'dusk-glass border-white/14 text-[#f1f5f4] hover:border-[#ffd966]/40'
-              : 'border-stone-200/90 bg-white text-stone-900 shadow-2xs'
-          }`}
-        >
-          <span className="flex items-center gap-2.5 text-sm font-medium">
-            <Inbox className={`h-4 w-4 ${isDusk ? 'text-[#ffd966]' : 'text-[#C2410C]'}`} />
-            灵感收件箱
-          </span>
-          <span className={`text-xs ${isDusk ? 'text-[#bcc6ce]' : 'text-stone-500'}`}>
-            {inboxCount > 0 ? `${inboxCount} 条待整理` : '随时记录'}
-          </span>
-        </button>
-
-        {/* Horizontal folder filter bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          {[
-            { id: '__all__', label: `全部文档 ${docs.length}`, recent: false },
-            { id: '__recent__', label: '最近编辑', recent: true },
-            ...folders.map((f) => ({
-              id: f,
-              label: `${f} ${docs.filter((d) => d.folder === f).length}`,
-              recent: false,
-            })),
-            {
-              id: '__unfiled__',
-              label: `未归档 ${docs.filter((d) => !d.folder).length}`,
-              recent: false,
-            },
-          ].map((chip) => {
-            const active = effectiveFilter === chip.id;
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => setActiveFilter(chip.id)}
-                className={`flex shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
-                  active
-                    ? isDusk
-                      ? 'border-[#ffd966]/45 bg-[#ffd966]/16 text-[#ffd966]'
-                      : 'border-orange-300 bg-orange-50 text-[#C2410C]'
-                    : isDusk
-                      ? 'border-white/12 bg-white/5 text-[#bcc6ce]'
-                      : 'border-stone-200 bg-white text-stone-600'
+        {isSearching ? (
+          <div className="space-y-2.5">
+            <div className={`px-1 text-xs ${isDusk ? 'text-[#8c99a6]' : 'text-stone-500'}`}>
+              搜索结果（{searchResults.length}）
+            </div>
+            {searchResults.map((doc) => renderDocCard(doc))}
+            {searchResults.length === 0 && (
+              <div
+                className={`rounded-2xl border px-4 py-10 text-center text-xs ${
+                  isDusk
+                    ? 'dusk-glass border text-[#7c8994]'
+                    : 'border-stone-200 bg-white text-stone-400'
                 }`}
               >
-                {chip.recent && <Clock className="h-3 w-3" />}
-                {chip.label}
-              </button>
-            );
-          })}
-
-          <button
-            type="button"
-            onClick={() => setCreatingFolder((v) => !v)}
-            className={`flex shrink-0 items-center gap-1 rounded-full border border-dashed px-2.5 py-1.5 text-xs transition ${
-              isDusk
-                ? 'border-white/20 text-[#bcc6ce] hover:border-[#ffd966]/45 hover:text-[#ffd966]'
-                : 'border-stone-300 text-stone-500 hover:border-stone-400'
-            }`}
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-            文件夹
-          </button>
-        </div>
-
-        {/* Inline new folder form */}
-        {creatingFolder && (
-          <div
-            className={`flex items-center gap-2 rounded-xl border p-2 ${
-              isDusk ? 'dusk-glass border-white/15' : 'border-stone-200 bg-white'
-            }`}
-          >
-            <input
-              type="text"
-              autoFocus
-              value={newFolderName}
-              onChange={(e) => setNewFolderName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                if (e.key === 'Enter') submitFolder();
-                if (e.key === 'Escape') setCreatingFolder(false);
-              }}
-              placeholder="输入新文件夹名称..."
-              className="min-w-0 flex-1 bg-transparent px-2 text-sm focus:outline-none"
-            />
+                没有匹配的文档
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Pinned 灵感收件箱 entry */}
             <button
               type="button"
-              onClick={submitFolder}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                isDusk ? 'bg-[#ffd966] text-[#0b0f20]' : 'bg-stone-900 text-white'
+              onClick={onOpenInbox}
+              className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition ${
+                isDusk
+                  ? 'dusk-glass border-white/14 text-[#f1f5f4] hover:border-[#ffd966]/40'
+                  : 'border-stone-200/90 bg-white text-stone-900 shadow-2xs'
               }`}
             >
-              创建
+              <span className="flex items-center gap-2.5 text-sm font-medium">
+                <Inbox className={`h-4 w-4 ${isDusk ? 'text-[#ffd966]' : 'text-[#C2410C]'}`} />
+                灵感收件箱
+              </span>
+              <span className={`text-xs ${isDusk ? 'text-[#bcc6ce]' : 'text-stone-500'}`}>
+                {inboxCount > 0 ? `${inboxCount} 条待整理` : '随时记录'}
+              </span>
             </button>
-          </div>
-        )}
 
-        {/* Active custom folder quick delete bar */}
-        {activeFolderForCreate && (
-          <div className="flex items-center justify-between px-1 text-xs">
-            <span className={isDusk ? 'text-[#bcc6ce]' : 'text-stone-500'}>
-              文件夹：{activeFolderForCreate}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                onDeleteFolder(activeFolderForCreate);
-                setActiveFilter('__all__');
-              }}
-              className="text-rose-400 hover:text-rose-300"
+            {/* Clean 2-tab switcher: 全部文档 / 最近编辑 */}
+            <div
+              className={`grid grid-cols-2 gap-1.5 rounded-xl p-1 ${
+                isDusk ? 'border border-white/10 bg-[#090c18]/55' : 'bg-stone-100'
+              }`}
             >
-              删除此文件夹（保留笔记）
-            </button>
-          </div>
-        )}
-
-        {/* Notes list */}
-        <div className="space-y-2.5">
-          {filteredDocs.map((doc) => {
-            const isActive = doc.id === activeDocId;
-            const isConfirming = confirmDeleteId === doc.id;
-            const isMoving = movingDocId === doc.id;
-            const previewLine = doc.nodes.find((n) => n.text.trim())?.text ?? '';
-
-            return (
-              <div
-                key={doc.id}
-                onClick={() => {
-                  setConfirmDeleteId(null);
-                  setMovingDocId(null);
-                  onSelectDoc(doc.id);
-                }}
-                className={`cursor-pointer rounded-2xl border px-4 py-3.5 transition ${
-                  isDusk
-                    ? isActive
-                      ? 'dusk-glass-accent border text-[#f1f5f4]'
-                      : 'dusk-glass border text-[#f1f5f4] hover:border-white/20'
-                    : isActive
-                      ? 'border-orange-300 bg-orange-50/70 text-stone-900'
-                      : 'border-stone-200/90 bg-white text-stone-900 shadow-2xs'
+              <button
+                type="button"
+                onClick={() => setSection('all')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
+                  section === 'all'
+                    ? isDusk
+                      ? 'bg-[#ffd966]/16 text-[#ffd966] ring-1 ring-[#ffd966]/35'
+                      : 'bg-white text-stone-900 shadow-2xs'
+                    : isDusk
+                      ? 'text-[#bcc6ce]'
+                      : 'text-stone-500'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <FileText
-                        className={`h-4 w-4 shrink-0 ${
-                          isActive
-                            ? isDusk
-                              ? 'text-[#ffd966]'
-                              : 'text-[#C2410C]'
-                            : isDusk
-                              ? 'text-[#8c99a6]'
-                              : 'text-stone-400'
-                        }`}
-                      />
-                      <span className="truncate text-[15px] font-semibold">
-                        {doc.title || '未命名笔记'}
-                      </span>
-                    </div>
-                    {previewLine && (
-                      <p
-                        className={`mt-1 truncate pl-6 text-xs ${
-                          isDusk ? 'text-[#bcc6ce]' : 'text-stone-500'
-                        }`}
-                      >
-                        {previewLine}
-                      </p>
-                    )}
-                    <div
-                      className={`mt-1.5 flex flex-wrap items-center gap-2 pl-6 text-[11px] ${
-                        isDusk ? 'text-[#7c8994]' : 'text-stone-400'
+                <Folder className="h-3.5 w-3.5" />
+                全部文档
+              </button>
+              <button
+                type="button"
+                onClick={() => setSection('recent')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
+                  section === 'recent'
+                    ? isDusk
+                      ? 'bg-[#ffd966]/16 text-[#ffd966] ring-1 ring-[#ffd966]/35'
+                      : 'bg-white text-stone-900 shadow-2xs'
+                    : isDusk
+                      ? 'text-[#bcc6ce]'
+                      : 'text-stone-500'
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5" />
+                最近编辑
+              </button>
+            </div>
+
+            {section === 'recent' ? (
+              <div className="space-y-2.5">{recentDocs.map((doc) => renderDocCard(doc))}</div>
+            ) : (
+              <div className="space-y-4">
+                {/* Folders tree section -- always visible on mobile */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between px-1">
+                    <span
+                      className={`text-xs font-medium ${
+                        isDusk ? 'text-[#8c99a6]' : 'text-stone-500'
                       }`}
                     >
-                      {doc.folder && (
-                        <span
-                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] ${
-                            isDusk
-                              ? 'bg-white/8 text-[#ffd966]'
-                              : 'bg-orange-100/70 text-[#C2410C]'
-                          }`}
-                        >
-                          <Folder className="h-2.5 w-2.5" />
-                          {doc.folder}
-                        </span>
-                      )}
-                      <span>{countOutlineNodes(doc.nodes)} 个节点</span>
-                      <span>·</span>
-                      <span>{formatShortTime(doc.updatedAt)}</span>
-                    </div>
-                  </div>
-
-                  {isConfirming ? (
+                      文件夹（{folders.length}）
+                    </span>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setConfirmDeleteId(null);
-                        onDeleteDoc(doc.id);
-                      }}
-                      className="shrink-0 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-medium text-white"
+                      onClick={() => setCreatingFolder((v) => !v)}
+                      className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition ${
+                        isDusk
+                          ? 'text-[#ffd966] hover:bg-[#ffd966]/12'
+                          : 'text-[#C2410C] hover:bg-orange-50'
+                      }`}
                     >
-                      确认删
+                      <FolderPlus className="h-3.5 w-3.5" />
+                      新建文件夹
                     </button>
+                  </div>
+
+                  {creatingFolder && (
+                    <div
+                      className={`flex items-center gap-2 rounded-xl border p-2 ${
+                        isDusk ? 'dusk-glass border-white/15' : 'border-stone-200 bg-white'
+                      }`}
+                    >
+                      <input
+                        type="text"
+                        autoFocus
+                        value={newFolderName}
+                        onChange={(e) => setNewFolderName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                          if (e.key === 'Enter') submitFolder();
+                          if (e.key === 'Escape') setCreatingFolder(false);
+                        }}
+                        placeholder="输入新文件夹名称..."
+                        className="min-w-0 flex-1 bg-transparent px-2 text-sm focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={submitFolder}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                          isDusk ? 'bg-[#ffd966] text-[#0b0f20]' : 'bg-stone-900 text-white'
+                        }`}
+                      >
+                        创建
+                      </button>
+                    </div>
+                  )}
+
+                  {folders.length === 0 ? (
+                    <div
+                      className={`rounded-2xl border border-dashed px-4 py-3 text-xs ${
+                        isDusk
+                          ? 'border-white/12 text-[#7c8994]'
+                          : 'border-stone-200 text-stone-400'
+                      }`}
+                    >
+                      暂无文件夹 -- 点右上角「新建文件夹」或等云同步拉取 Mac 端文件夹
+                    </div>
                   ) : (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        title="归档到文件夹"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setConfirmDeleteId(null);
-                          setMovingDocId((curr) => (curr === doc.id ? null : doc.id));
-                        }}
-                        className={`rounded-lg p-1.5 transition ${
-                          isDusk
-                            ? 'text-[#8c99a6] hover:bg-white/10 hover:text-[#ffd966]'
-                            : 'text-stone-400 hover:bg-stone-100 hover:text-[#C2410C]'
-                        }`}
-                      >
-                        <FolderInput className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        title="删除笔记"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setMovingDocId(null);
-                          setConfirmDeleteId(doc.id);
-                        }}
-                        className={`rounded-lg p-1.5 transition ${
-                          isDusk
-                            ? 'text-[#7c8994] hover:bg-white/10 hover:text-rose-400'
-                            : 'text-stone-400 hover:bg-stone-100 hover:text-rose-600'
-                        }`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                    <div className="space-y-2">
+                      {folders.map((folderName) => {
+                        const folderDocs = docsByFolder.grouped.get(folderName) ?? [];
+                        const isCollapsed = Boolean(collapsedFolders[folderName]);
+                        const isConfirmDel = confirmDeleteFolder === folderName;
+
+                        return (
+                          <div key={folderName} className="space-y-1.5">
+                            <div
+                              onClick={() => toggleFolder(folderName)}
+                              className={`flex cursor-pointer items-center justify-between rounded-2xl border px-3.5 py-2.5 transition ${
+                                isDusk
+                                  ? 'dusk-glass border-white/12 text-[#f1f5f4]'
+                                  : 'border-stone-200/90 bg-white text-stone-900 shadow-2xs'
+                              }`}
+                            >
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
+                                {isCollapsed ? (
+                                  <ChevronRight className="h-4 w-4 shrink-0 opacity-60" />
+                                ) : (
+                                  <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
+                                )}
+                                {isCollapsed ? (
+                                  <Folder
+                                    className={`h-4 w-4 shrink-0 ${
+                                      isDusk ? 'text-[#ffd966]' : 'text-[#C2410C]'
+                                    }`}
+                                  />
+                                ) : (
+                                  <FolderOpen
+                                    className={`h-4 w-4 shrink-0 ${
+                                      isDusk ? 'text-[#ffd966]' : 'text-[#C2410C]'
+                                    }`}
+                                  />
+                                )}
+                                <span className="truncate text-sm font-medium">{folderName}</span>
+                                <span className="text-xs opacity-55">{folderDocs.length}</span>
+                              </div>
+
+                              {isConfirmDel ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setConfirmDeleteFolder(null);
+                                    onDeleteFolder(folderName);
+                                  }}
+                                  className="shrink-0 rounded-lg bg-rose-600 px-2 py-1 text-[11px] font-medium text-white"
+                                >
+                                  确认删目录
+                                </button>
+                              ) : (
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    title="在此文件夹新建文档"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setCollapsedFolders((prev) => ({
+                                        ...prev,
+                                        [folderName]: false,
+                                      }));
+                                      onCreateDoc(folderName);
+                                    }}
+                                    className={`rounded-lg p-1.5 transition ${
+                                      isDusk
+                                        ? 'text-[#bcc6ce] hover:bg-white/10 hover:text-[#ffd966]'
+                                        : 'text-stone-500 hover:bg-stone-100 hover:text-[#C2410C]'
+                                    }`}
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="删除文件夹（保留文档）"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setConfirmDeleteFolder(folderName);
+                                    }}
+                                    className={`rounded-lg p-1.5 transition ${
+                                      isDusk
+                                        ? 'text-[#7c8994] hover:bg-white/10 hover:text-rose-400'
+                                        : 'text-stone-400 hover:bg-stone-100 hover:text-rose-600'
+                                    }`}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            {!isCollapsed && (
+                              <div className="space-y-1.5 pl-4">
+                                {folderDocs.map((doc) => renderDocCard(doc, true))}
+                                {folderDocs.length === 0 && (
+                                  <div
+                                    className={`px-3 py-1.5 text-xs ${
+                                      isDusk ? 'text-[#7c8994]' : 'text-stone-400'
+                                    }`}
+                                  >
+                                    空文件夹 -- 点右侧 + 新建或从下方文档卡片归档进来
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
 
-                {/* Inline folder picker on card */}
-                {isMoving && (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className={`mt-3 flex flex-wrap items-center gap-1.5 border-t pt-2.5 ${
-                      isDusk ? 'border-white/10' : 'border-stone-200/80'
-                    }`}
-                  >
-                    <span className="text-[11px] opacity-65">归档至：</span>
-                    {folders.map((folderName) => {
-                      const selected = doc.folder === folderName;
-                      return (
-                        <button
-                          key={folderName}
-                          type="button"
-                          onClick={() => {
-                            onMoveDocToFolder(doc.id, folderName);
-                            setMovingDocId(null);
-                          }}
-                          className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs ${
-                            selected
-                              ? isDusk
-                                ? 'border-[#ffd966]/45 bg-[#ffd966]/16 text-[#ffd966]'
-                                : 'border-orange-300 bg-orange-50 text-[#C2410C]'
-                              : isDusk
-                                ? 'border-white/12 bg-white/6 text-[#f1f5f4]'
-                                : 'border-stone-200 bg-stone-50 text-stone-700'
-                          }`}
-                        >
-                          {selected && <Check className="h-3 w-3" />}
-                          {folderName}
-                        </button>
-                      );
-                    })}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onMoveDocToFolder(doc.id, undefined);
-                        setMovingDocId(null);
-                      }}
-                      className={`rounded-lg border px-2 py-1 text-xs ${
-                        !doc.folder
-                          ? isDusk
-                            ? 'border-[#ffd966]/45 bg-[#ffd966]/16 text-[#ffd966]'
-                            : 'border-orange-300 bg-orange-50 text-[#C2410C]'
-                          : isDusk
-                            ? 'border-white/12 bg-white/5 text-[#bcc6ce]'
-                            : 'border-stone-200 text-stone-500'
+                {/* Unfiled / Root documents */}
+                {docsByFolder.unfiled.length > 0 && (
+                  <div className="space-y-2">
+                    <div
+                      className={`px-1 text-xs font-medium ${
+                        isDusk ? 'text-[#8c99a6]' : 'text-stone-500'
                       }`}
                     >
-                      未归档
-                    </button>
+                      未归档文档（{docsByFolder.unfiled.length}）
+                    </div>
+                    <div className="space-y-2">
+                      {docsByFolder.unfiled.map((doc) => renderDocCard(doc))}
+                    </div>
                   </div>
                 )}
               </div>
-            );
-          })}
-
-          {filteredDocs.length === 0 && (
-            <div
-              className={`rounded-2xl border px-4 py-10 text-center text-xs ${
-                isDusk
-                  ? 'dusk-glass border text-[#7c8994]'
-                  : 'border-stone-200 bg-white text-stone-400'
-              }`}
-            >
-              当前分类下还没有笔记
-            </div>
-          )}
-        </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

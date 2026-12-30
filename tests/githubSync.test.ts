@@ -417,4 +417,42 @@ describe('githubSync core engine', () => {
     expect(res.docs).toHaveLength(0);
     expect(res.summary.pulled).toBe(0);
   });
+
+  it('syncs empty and ordered folders across devices via _folders.json without treating it as a note', async () => {
+    const { mockFetch, store } = createMockGitHubFetch();
+
+    // Mac creates 3 folders (2 empty, 1 with a note) and syncs
+    const docInFolder: NoteDocument = {
+      id: 'doc_f1',
+      title: '孙子兵法',
+      folder: '检验清单',
+      createdAt: '2026-12-30T08:00:00.000Z',
+      updatedAt: '2026-12-30T08:00:00.000Z',
+      nodes: [createNode('计篇第一')],
+    };
+
+    const macSync = await syncNotesWithGitHub({
+      config: BASE_CONFIG,
+      localDocs: [docInFolder],
+      localFolders: ['检验清单', '模型', '日拱一卒'],
+      metadata: {},
+      fetchImpl: mockFetch,
+    });
+
+    expect(store.has('notes/_folders.json')).toBe(true);
+    expect(macSync.folders).toEqual(['检验清单', '模型', '日拱一卒']);
+
+    // iPhone (brand new device, empty local folders) pulls from GitHub
+    const iphoneSync = await syncNotesWithGitHub({
+      config: BASE_CONFIG,
+      localDocs: [],
+      localFolders: [],
+      metadata: {},
+      fetchImpl: mockFetch,
+    });
+
+    expect(iphoneSync.docs).toHaveLength(1);
+    expect(iphoneSync.docs[0].folder).toBe('检验清单');
+    expect(iphoneSync.folders).toEqual(['检验清单', '模型', '日拱一卒']);
+  });
 });

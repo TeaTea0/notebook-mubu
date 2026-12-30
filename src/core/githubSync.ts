@@ -34,9 +34,41 @@ export interface SyncSummary {
 
 export interface SyncRunResult {
   docs: NoteDocument[];
+  folders?: string[];
   metadata: SyncMetadataMap;
   remainingDeletedIds: string[];
   summary: SyncSummary;
+}
+
+const FOLDERS_META_KEY = '__folders__';
+
+function parseFoldersManifest(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as { folders?: unknown };
+    if (Array.isArray(parsed?.folders)) {
+      return dedupeFolders(parsed.folders.map((f) => String(f)));
+    }
+  } catch {
+    // Ignore malformed folder manifest
+  }
+  return [];
+}
+
+function dedupeFolders(list: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    const clean = item.trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function serializeFoldersManifest(folders: string[]): string {
+  return `${JSON.stringify({ folders: dedupeFolders(folders) }, null, 2)}\n`;
 }
 
 export interface ConnectionTestResult {
@@ -217,7 +249,7 @@ interface RemoteFileEntry {
   type: string;
 }
 
-async function listRemoteMarkdownFiles(
+async function listRemoteFolderFiles(
   config: GitHubSyncConfig,
   fetchImpl: typeof fetch,
 ): Promise<RemoteFileEntry[]> {
@@ -244,9 +276,7 @@ async function listRemoteMarkdownFiles(
   const data = (await res.json()) as unknown;
   if (!Array.isArray(data)) return [];
 
-  return (data as RemoteFileEntry[]).filter(
-    (item) => item.type === 'file' && item.name.toLowerCase().endsWith('.md'),
-  );
+  return (data as RemoteFileEntry[]).filter((item) => item.type === 'file');
 }
 
 async function fetchRemoteFileContent(
@@ -354,6 +384,7 @@ function formatConflictStamp(date: Date): string {
 export async function syncNotesWithGitHub(params: {
   config: GitHubSyncConfig;
   localDocs: NoteDocument[];
+  localFolders?: string[];
   metadata: SyncMetadataMap;
   deletedDocIds?: string[];
   fetchImpl?: typeof fetch;
@@ -361,12 +392,16 @@ export async function syncNotesWithGitHub(params: {
   const {
     config,
     localDocs,
+    localFolders,
     metadata,
     deletedDocIds = [],
     fetchImpl = fetch,
   } = params;
 
-  const remoteEntries = await listRemoteMarkdownFiles(config, fetchImpl);
+  const allRemoteFiles = await listRemoteFolderFiles(config, fetchImpl);
+  const foldersManifestPath = `${normalizeFolder(config.folder)}/_folders.json`;
+  const remoteFoldersEntry = allRemoteFiles.find((item) => item.path === foldersManifestPath);
+  const remoteEntries = allRemoteFiles.filter((item) => item.name.toLowerCase().endsWith('.md'));
   const remoteByPath = new Map(remoteEntries.map((entry) => [entry.path, entry]));
 
   const nextMetadata: SyncMetadataMap = { ...metadata };
@@ -679,8 +714,81 @@ export async function syncNotesWithGitHub(params: {
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
   );
 
+  // 4. Sync folder manifest (_folders.json) so even empty folders & order sync across devices
+  let syncedFolders: string[] | undefined;
+  const hasFolderInput = localFolders !== undefined;
+  const cleanLocalFolders = dedupeFolders(localFolders ?? []);
+  const localFoldersContent = serializeFoldersManifest(cleanLocalFolders);
+  const foldersMeta = nextMetadata[FOLDERS_META_KEY];
+  const localFoldersDirty = foldersMeta
+    ? foldersMeta.lastSyncedContent !== localFoldersContent
+    : cleanLocalFolders.length > 0;
+  const remoteFoldersChanged = Boolean(
+    remoteFoldersEntry && (!foldersMeta || remoteFoldersEntry.sha !== foldersMeta.sha),
+  );
+
+  if (remoteFoldersEntry || (hasFolderInput && cleanLocalFolders.length > 0) || foldersMeta) {
+    if (!localFoldersDirty && remoteFoldersChanged && remoteFoldersEntry) {
+      const remoteManifest = await fetchRemoteFileContent(config, remoteFoldersEntry.path, fetchImpl);
+      if (remoteManifest) {
+        syncedFolders = parseFoldersManifest(remoteManifest.content);
+        nextMetadata[FOLDERS_META_KEY] = {
+          path: remoteFoldersEntry.path,
+          sha: remoteManifest.sha,
+          lastSyncedContent: remoteManifest.content,
+        };
+      }
+    } else if (localFoldersDirty && !remoteFoldersChanged) {
+      const putRes = await putRemoteFile(
+        config,
+        foldersManifestPath,
+        localFoldersContent,
+        'sync: update folders',
+        remoteFoldersEntry?.sha,
+        fetchImpl,
+      );
+      syncedFolders = cleanLocalFolders;
+      nextMetadata[FOLDERS_META_KEY] = {
+        path: putRes.path,
+        sha: putRes.sha,
+        lastSyncedContent: localFoldersContent,
+      };
+    } else if (localFoldersDirty && remoteFoldersChanged && remoteFoldersEntry) {
+      const remoteManifest = await fetchRemoteFileContent(config, remoteFoldersEntry.path, fetchImpl);
+      const remoteList = remoteManifest ? parseFoldersManifest(remoteManifest.content) : [];
+      const merged = dedupeFolders([...remoteList, ...cleanLocalFolders]);
+      const mergedContent = serializeFoldersManifest(merged);
+      if (!remoteManifest || mergedContent !== remoteManifest.content) {
+        const putRes = await putRemoteFile(
+          config,
+          foldersManifestPath,
+          mergedContent,
+          'sync: merge folders',
+          remoteManifest?.sha,
+          fetchImpl,
+        );
+        nextMetadata[FOLDERS_META_KEY] = {
+          path: putRes.path,
+          sha: putRes.sha,
+          lastSyncedContent: mergedContent,
+        };
+      } else {
+        nextMetadata[FOLDERS_META_KEY] = {
+          path: remoteFoldersEntry.path,
+          sha: remoteManifest.sha,
+          lastSyncedContent: remoteManifest.content,
+        };
+      }
+      syncedFolders = merged;
+    } else if (!remoteFoldersEntry && foldersMeta && !localFoldersDirty) {
+      delete nextMetadata[FOLDERS_META_KEY];
+      syncedFolders = [];
+    }
+  }
+
   return {
     docs: finalDocs,
+    ...(syncedFolders !== undefined ? { folders: syncedFolders } : {}),
     metadata: nextMetadata,
     remainingDeletedIds,
     summary,

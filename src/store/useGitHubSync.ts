@@ -50,10 +50,15 @@ export function isSyncConfigured(config: GitHubSyncConfig): boolean {
 
 export function useGitHubSync(params: {
   docs: NoteDocument[];
+  folders: string[];
   deletedDocIds: string[];
-  onApplySynced: (docs: NoteDocument[], remainingDeletedIds: string[]) => void;
+  onApplySynced: (
+    docs: NoteDocument[],
+    remainingDeletedIds: string[],
+    syncedFolders?: string[],
+  ) => void;
 }) {
-  const { docs, deletedDocIds, onApplySynced } = params;
+  const { docs, folders, deletedDocIds, onApplySynced } = params;
 
   const [config, setConfig] = useState<GitHubSyncConfig>(() => loadConfig());
   const [metadata, setMetadata] = useState<SyncMetadataMap>(() => loadMeta());
@@ -67,11 +72,13 @@ export function useGitHubSync(params: {
   const suppressAutoSyncRef = useRef(false);
   const lastForegroundSyncAtRef = useRef(0);
   const docsRef = useRef(docs);
+  const foldersRef = useRef(folders);
   const deletedRef = useRef(deletedDocIds);
   const metaRef = useRef(metadata);
   const configRef = useRef(config);
 
   docsRef.current = docs;
+  foldersRef.current = folders;
   deletedRef.current = deletedDocIds;
   metaRef.current = metadata;
   configRef.current = config;
@@ -79,8 +86,8 @@ export function useGitHubSync(params: {
   // Content-only change signature so UI-only fold/expand never schedules an auto-sync
   const contentChangeKey = useMemo(
     () =>
-      `${docs.map((d) => `${d.id}:${getDocumentFingerprint(d)}`).join('\u0000')}|del:${deletedDocIds.join(',')}`,
-    [docs, deletedDocIds],
+      `${docs.map((d) => `${d.id}:${getDocumentFingerprint(d)}`).join('\u0000')}|folders:${folders.join('\u0001')}|del:${deletedDocIds.join(',')}`,
+    [docs, folders, deletedDocIds],
   );
 
   const persistMetadata = useCallback((next: SyncMetadataMap) => {
@@ -145,13 +152,14 @@ export function useGitHubSync(params: {
         const result = await syncNotesWithGitHub({
           config: activeCfg,
           localDocs: docsRef.current,
+          localFolders: foldersRef.current,
           metadata: Object.keys(freshMeta).length > 0 ? freshMeta : metaRef.current,
           deletedDocIds: deletedRef.current,
         });
 
         persistMetadata(result.metadata);
         suppressAutoSyncRef.current = true;
-        onApplySynced(result.docs, result.remainingDeletedIds);
+        onApplySynced(result.docs, result.remainingDeletedIds, result.folders);
         setLastSummary(result.summary);
         setStatus(result.summary.conflicts > 0 ? 'conflict' : 'synced');
         lastForegroundSyncAtRef.current = Date.now();

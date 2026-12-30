@@ -400,8 +400,11 @@ export function useNotesStore() {
   );
 
   const applySyncedDocs = useCallback(
-    (syncedDocs: NoteDocument[], remainingDeletedIds: string[]) => {
+    (syncedDocs: NoteDocument[], remainingDeletedIds: string[], syncedFolders?: string[]) => {
       setDeletedDocIds(remainingDeletedIds);
+      if (syncedFolders !== undefined) {
+        setCustomFolders(syncedFolders);
+      }
       if (syncedDocs.length === 0) return;
 
       setDocs(syncedDocs);
