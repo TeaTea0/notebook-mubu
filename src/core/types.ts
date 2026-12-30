@@ -17,7 +17,7 @@ export type ViewMode = 'outline' | 'split' | 'diagram';
 
 export type MarkdownExportMode = 'list' | 'headings';
 
-export type DiagramThemeId = 'fireflies-dusk' | 'ocean' | 'paper' | 'minimal';
+export type DiagramThemeId = 'fireflies-dusk' | 'paper';
 
 export type MermaidExportStyle = 'flowchart' | 'mindmap';
 

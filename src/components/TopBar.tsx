@@ -44,7 +44,7 @@ const VIEW_MODES: Array<{ id: ViewMode; label: string; icon: typeof ListTree }> 
   { id: 'diagram', label: '结构图', icon: Network },
 ];
 
-const THEME_LIST: DiagramThemeId[] = ['fireflies-dusk', 'ocean', 'paper', 'minimal'];
+const THEME_LIST: DiagramThemeId[] = ['fireflies-dusk', 'paper'];
 
 function getSyncDisplay(status: SyncUiStatus) {
   switch (status) {
@@ -83,15 +83,12 @@ export function TopBar({
   onOpenExport,
 }: TopBarProps) {
   const isDusk = theme === 'fireflies-dusk';
-  const isPaper = theme === 'paper';
   const syncMeta = getSyncDisplay(syncStatus);
   const SyncIcon = syncMeta.icon;
 
   const headerClasses = isDusk
     ? 'dusk-glass border-b text-[#f1f5f4]'
-    : isPaper
-      ? 'border-b border-stone-200/90 bg-[#FBF9F5]/95 text-stone-900 backdrop-blur-xs'
-      : 'border-b border-stone-200/90 bg-white/95 text-stone-900 backdrop-blur-xs';
+    : 'border-b border-stone-200/90 bg-[#FBF9F5]/95 text-stone-900 backdrop-blur-xs';
 
   const pillGroupClasses = isDusk
     ? 'border border-white/10 bg-[#090c18]/55'
@@ -276,11 +273,7 @@ export function TopBar({
           className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold shadow-xs transition active:scale-[0.99] sm:px-3 ${
             isDusk
               ? 'bg-[#ffd966] text-[#0b0f20] hover:bg-[#ffe38a]'
-              : theme === 'paper'
-                ? 'bg-stone-900 text-stone-50 hover:bg-stone-800'
-                : theme === 'minimal'
-                  ? 'bg-zinc-900 text-white hover:bg-zinc-800'
-                  : 'bg-sky-700 text-white hover:bg-sky-800'
+              : 'bg-stone-900 text-stone-50 hover:bg-stone-800'
           }`}
         >
           <Download className="h-3.5 w-3.5" />

@@ -121,87 +121,31 @@ function getEditorPalette(theme: DiagramThemeId): EditorPalette {
     };
   }
 
-  if (theme === 'paper') {
-    return {
-      containerBg: 'bg-[#FBF9F5]',
-      titleColor: 'text-[#1C1917]',
-      titlePlaceholder: 'placeholder:text-stone-300',
-      titleBorder: 'border-stone-200/80',
-      textColor: 'text-[#292524]',
-      textPlaceholder: 'placeholder:text-stone-400',
-      rowHover: 'hover:bg-amber-900/[0.04]',
-      rowActive: 'bg-orange-50/75 ring-1 ring-orange-200/80',
-      dropInside: 'bg-orange-50 ring-1 ring-orange-400/70',
-      dropLine: 'bg-[#C2410C]',
-      guideLine: 'border-stone-300/70 hover:border-[#C2410C]/45',
-      iconMuted: 'text-stone-400',
-      iconHover: 'hover:bg-stone-200/70 hover:text-[#C2410C]',
-      dotRoot: 'h-2 w-2 bg-[#C2410C] group-hover/dot:scale-125',
-      dotChild:
-        'h-1.5 w-1.5 bg-stone-500 group-hover/dot:scale-125 group-hover/dot:bg-[#C2410C]',
-      dotCollapsed: 'h-2.5 w-2.5 bg-[#C2410C] ring-3 ring-orange-200',
-      dotHaloHover: 'hover:bg-orange-100',
-      focusBanner: 'border border-orange-200/80 bg-orange-50/80 text-stone-900',
-      focusButton: 'bg-white text-[#C2410C] ring-1 ring-orange-200 hover:bg-orange-50',
-      footerBar: 'border-t border-stone-200/90 bg-[#F5F1E8]/95 text-stone-600',
-      actionBtn: 'border border-stone-200 bg-white text-stone-700 hover:border-orange-300 hover:text-[#C2410C]',
-      actionBtnAccent: 'border border-orange-300 bg-orange-50 text-[#C2410C] hover:bg-orange-100',
-    };
-  }
-
-  if (theme === 'minimal') {
-    return {
-      containerBg: 'bg-white',
-      titleColor: 'text-zinc-950',
-      titlePlaceholder: 'placeholder:text-zinc-300',
-      titleBorder: 'border-zinc-200',
-      textColor: 'text-zinc-800',
-      textPlaceholder: 'placeholder:text-zinc-400',
-      rowHover: 'hover:bg-zinc-100/70',
-      rowActive: 'bg-zinc-100/90 ring-1 ring-zinc-300/80',
-      dropInside: 'bg-zinc-100 ring-1 ring-zinc-400',
-      dropLine: 'bg-zinc-900',
-      guideLine: 'border-zinc-200 hover:border-zinc-400',
-      iconMuted: 'text-zinc-400',
-      iconHover: 'hover:bg-zinc-200/70 hover:text-zinc-900',
-      dotRoot: 'h-2 w-2 bg-zinc-900 group-hover/dot:scale-125',
-      dotChild:
-        'h-1.5 w-1.5 bg-zinc-500 group-hover/dot:scale-125 group-hover/dot:bg-zinc-900',
-      dotCollapsed: 'h-2.5 w-2.5 bg-zinc-900 ring-3 ring-zinc-200',
-      dotHaloHover: 'hover:bg-zinc-200',
-      focusBanner: 'border border-zinc-200 bg-zinc-50 text-zinc-800',
-      focusButton: 'bg-white text-zinc-900 ring-1 ring-zinc-300 hover:bg-zinc-100',
-      footerBar: 'border-t border-zinc-200 bg-zinc-50/95 text-zinc-600',
-      actionBtn: 'border border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 hover:text-zinc-950',
-      actionBtnAccent: 'border border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800',
-    };
-  }
-
-  // ocean
+  // paper
   return {
-    containerBg: 'bg-white',
-    titleColor: 'text-slate-900',
-    titlePlaceholder: 'placeholder:text-slate-300',
-    titleBorder: 'border-slate-200/80',
-    textColor: 'text-slate-800',
-    textPlaceholder: 'placeholder:text-slate-400',
-    rowHover: 'hover:bg-sky-50/60',
-    rowActive: 'bg-sky-50/90 ring-1 ring-sky-200/90',
-    dropInside: 'bg-sky-50 ring-1 ring-sky-400/70',
-    dropLine: 'bg-sky-600',
-    guideLine: 'border-slate-200 hover:border-sky-300',
-    iconMuted: 'text-slate-400',
-    iconHover: 'hover:bg-sky-100/70 hover:text-sky-700',
-    dotRoot: 'h-2 w-2 bg-[#0284C7] group-hover/dot:scale-125',
+    containerBg: 'bg-[#FBF9F5]',
+    titleColor: 'text-[#1C1917]',
+    titlePlaceholder: 'placeholder:text-stone-300',
+    titleBorder: 'border-stone-200/80',
+    textColor: 'text-[#292524]',
+    textPlaceholder: 'placeholder:text-stone-400',
+    rowHover: 'hover:bg-amber-900/[0.04]',
+    rowActive: 'bg-orange-50/75 ring-1 ring-orange-200/80',
+    dropInside: 'bg-orange-50 ring-1 ring-orange-400/70',
+    dropLine: 'bg-[#C2410C]',
+    guideLine: 'border-stone-300/70 hover:border-[#C2410C]/45',
+    iconMuted: 'text-stone-400',
+    iconHover: 'hover:bg-stone-200/70 hover:text-[#C2410C]',
+    dotRoot: 'h-2 w-2 bg-[#C2410C] group-hover/dot:scale-125',
     dotChild:
-      'h-1.5 w-1.5 bg-slate-500 group-hover/dot:scale-125 group-hover/dot:bg-[#0284C7]',
-    dotCollapsed: 'h-2.5 w-2.5 bg-[#0284C7] ring-3 ring-sky-200',
-    dotHaloHover: 'hover:bg-sky-100',
-    focusBanner: 'border border-sky-200/80 bg-sky-50/75 text-sky-900',
-    focusButton: 'bg-white text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100',
-    footerBar: 'border-t border-slate-200 bg-slate-50/95 text-slate-600',
-    actionBtn: 'border border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:text-sky-700',
-    actionBtnAccent: 'border border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100',
+      'h-1.5 w-1.5 bg-stone-500 group-hover/dot:scale-125 group-hover/dot:bg-[#C2410C]',
+    dotCollapsed: 'h-2.5 w-2.5 bg-[#C2410C] ring-3 ring-orange-200',
+    dotHaloHover: 'hover:bg-orange-100',
+    focusBanner: 'border border-orange-200/80 bg-orange-50/80 text-stone-900',
+    focusButton: 'bg-white text-[#C2410C] ring-1 ring-orange-200 hover:bg-orange-50',
+    footerBar: 'border-t border-stone-200/90 bg-[#F5F1E8]/95 text-stone-600',
+    actionBtn: 'border border-stone-200 bg-white text-stone-700 hover:border-orange-300 hover:text-[#C2410C]',
+    actionBtnAccent: 'border border-orange-300 bg-orange-50 text-[#C2410C] hover:bg-orange-100',
   };
 }
 

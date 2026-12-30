@@ -43,9 +43,7 @@ export function useNotesStore() {
   const [deletedDocIds, setDeletedDocIds] = useState<string[]>(() => loadDeletedIds());
   const [activeDocId, setActiveDocId] = useState<string>(() => docs[0]?.id ?? '');
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>(() =>
-    typeof window !== 'undefined' && window.innerWidth >= 1024 ? 'split' : 'outline',
-  );
+  const [viewMode, setViewMode] = useState<ViewMode>('outline');
   const [diagramTheme, setDiagramTheme] = useState<DiagramThemeId>('fireflies-dusk');
   const [historyByDoc, setHistoryByDoc] = useState<Record<string, HistoryState>>({});
 

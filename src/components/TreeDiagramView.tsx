@@ -17,7 +17,7 @@ interface TreeDiagramViewProps {
   onChangeTheme: (theme: DiagramThemeId) => void;
 }
 
-const THEME_LIST: DiagramThemeId[] = ['fireflies-dusk', 'ocean', 'paper', 'minimal'];
+const THEME_LIST: DiagramThemeId[] = ['fireflies-dusk', 'paper'];
 const MIN_SCALE = 0.3;
 const MAX_SCALE = 2.5;
 
@@ -56,7 +56,6 @@ export function TreeDiagramView({
   } | null>(null);
 
   const isDusk = theme === 'fireflies-dusk';
-  const isPaper = theme === 'paper';
 
   const layout = useMemo(
     () => layoutTreeDiagram(rootTitle, nodes, { respectCollapsed }),
@@ -250,9 +249,7 @@ export function TreeDiagramView({
   const themeBg = DIAGRAM_THEMES[theme].bg;
   const toolbarClasses = isDusk
     ? 'dusk-glass border-b text-[#f1f5f4]'
-    : isPaper
-      ? 'border-b border-stone-200/80 bg-[#FBF9F5]/95 text-stone-800'
-      : 'border-b border-stone-200/80 bg-white/95 text-stone-800';
+    : 'border-b border-stone-200/80 bg-[#FBF9F5]/95 text-stone-800';
 
   const btnClasses = isDusk
     ? 'border-white/12 bg-white/6 text-[#f1f5f4] hover:border-[#ffd966]/40 hover:bg-[#ffd966]/12 hover:text-[#ffd966]'

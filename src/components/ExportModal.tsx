@@ -29,7 +29,7 @@ interface ExportModalProps {
   onClose: () => void;
 }
 
-const THEME_IDS: DiagramThemeId[] = ['fireflies-dusk', 'ocean', 'paper', 'minimal'];
+const THEME_IDS: DiagramThemeId[] = ['fireflies-dusk', 'paper'];
 
 export function ExportModal({
   doc,

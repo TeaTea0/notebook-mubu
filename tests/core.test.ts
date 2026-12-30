@@ -264,7 +264,7 @@ describe('tree diagram layout, SVG & Mermaid export', () => {
       expect(depth2[i].y).toBeGreaterThanOrEqual(depth2[i - 1].y + depth2[i - 1].height);
     }
 
-    const svg = renderDiagramSvg(layout, 'ocean');
+    const svg = renderDiagramSvg(layout, 'paper');
     expect(svg.startsWith('<svg')).toBe(true);
     expect(svg).toContain('子项 &lt;特殊&amp;字符&gt;');
 
