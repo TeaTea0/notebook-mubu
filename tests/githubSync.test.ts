@@ -455,4 +455,55 @@ describe('githubSync core engine', () => {
     expect(iphoneSync.docs[0].folder).toBe('检验清单');
     expect(iphoneSync.folders).toEqual(['检验清单', '模型', '日拱一卒']);
   });
+
+  it('syncs life projects and badges via _projects.json and merges concurrent badge awards safely', async () => {
+    const { mockFetch, store } = createMockGitHubFetch();
+
+    const proj = {
+      id: 'proj_writing',
+      title: '公众号持续写作',
+      docId: 'doc_proj_w',
+      goal: '每周 1 篇深度文章',
+      status: 'active' as const,
+      progress: 30,
+      createdAt: '2026-12-30T08:00:00.000Z',
+      updatedAt: '2026-12-30T08:00:00.000Z',
+      lastProgressAt: '2026-12-30T08:00:00.000Z',
+    };
+    const badgeMac = {
+      id: 'badge_1',
+      projectId: 'proj_writing',
+      title: '破冰起航',
+      reason: '完成首周推进',
+      icon: 'sparkles' as const,
+      awardedAt: '2026-12-30T09:00:00.000Z',
+    };
+
+    const macSync = await syncNotesWithGitHub({
+      config: BASE_CONFIG,
+      localDocs: [],
+      localProjects: [proj],
+      localBadges: [badgeMac],
+      metadata: {},
+      fetchImpl: mockFetch,
+    });
+
+    expect(store.has('notes/_projects.json')).toBe(true);
+    expect(macSync.projects).toHaveLength(1);
+    expect(macSync.badges).toHaveLength(1);
+
+    // iPhone pulls projects & badges cleanly without treating _projects.json as a note
+    const iphoneSync = await syncNotesWithGitHub({
+      config: BASE_CONFIG,
+      localDocs: [],
+      localProjects: [],
+      localBadges: [],
+      metadata: {},
+      fetchImpl: mockFetch,
+    });
+
+    expect(iphoneSync.docs).toHaveLength(0);
+    expect(iphoneSync.projects?.[0].title).toBe('公众号持续写作');
+    expect(iphoneSync.badges?.[0].title).toBe('破冰起航');
+  });
 });

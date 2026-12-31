@@ -18,6 +18,7 @@ import {
   Plus,
   Search,
   Send,
+  Target,
   Trash2,
   X,
 } from 'lucide-react';
@@ -30,11 +31,15 @@ interface SidebarProps {
   folders: string[];
   activeDocId: string;
   inboxDoc: NoteDocument | null;
+  projectsViewOpen: boolean;
+  activeProjectsCount: number;
+  badgesCount: number;
   syncStatus: SyncUiStatus;
   syncRepoLabel?: string;
   isMobileDrawer?: boolean;
   onSelectDoc: (id: string) => void;
   onOpenInbox: () => void;
+  onOpenProjects: () => void;
   onQuickCaptureInbox: (text: string) => void;
   onCreateDoc: (folder?: string) => void;
   onDeleteDoc: (id: string) => void;
@@ -80,11 +85,15 @@ export function Sidebar({
   folders,
   activeDocId,
   inboxDoc,
+  projectsViewOpen,
+  activeProjectsCount,
+  badgesCount,
   syncStatus,
   syncRepoLabel,
   isMobileDrawer = false,
   onSelectDoc,
   onOpenInbox,
+  onOpenProjects,
   onQuickCaptureInbox,
   onCreateDoc,
   onDeleteDoc,
@@ -194,7 +203,7 @@ export function Sidebar({
   }, [docs, folders, inboxDoc]);
 
   const isSyncedOrConnected = syncStatus !== 'unconfigured';
-  const isInboxActive = Boolean(inboxDoc && activeDocId === inboxDoc.id);
+  const isInboxActive = Boolean(!projectsViewOpen && inboxDoc && activeDocId === inboxDoc.id);
 
   const submitNewFolder = () => {
     const clean = newFolderName.trim();
@@ -232,7 +241,7 @@ export function Sidebar({
     options: { indentClass?: string; showTime?: boolean; allowMove?: boolean } = {},
   ) => {
     const { indentClass = '', showTime = false, allowMove = true } = options;
-    const isActive = doc.id === activeDocId;
+    const isActive = !projectsViewOpen && doc.id === activeDocId;
     const isConfirming = confirmDeleteId === doc.id;
     const isMoving = movingDocId === doc.id;
 
@@ -578,6 +587,34 @@ export function Sidebar({
                   </div>
                 </div>
               )}
+
+              {/* Top Pinned Entry: 人生项目 */}
+              <div
+                onClick={() => {
+                  onOpenProjects();
+                  onCloseMobile?.();
+                }}
+                className={`group flex h-9 cursor-pointer items-center justify-between rounded-lg px-2.5 text-[13px] transition ${
+                  projectsViewOpen
+                    ? 'bg-zinc-800/95 font-medium text-white'
+                    : 'text-zinc-200 hover:bg-zinc-800/55 hover:text-white'
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Target
+                    className={`h-4 w-4 shrink-0 ${
+                      projectsViewOpen ? 'text-amber-300' : 'text-zinc-400 group-hover:text-amber-300'
+                    }`}
+                  />
+                  <span className="truncate">人生项目</span>
+                </span>
+
+                {(activeProjectsCount > 0 || badgesCount > 0) && (
+                  <span className="rounded-full bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">
+                    {activeProjectsCount}
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Section: 我的文档 */}

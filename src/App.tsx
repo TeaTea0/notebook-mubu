@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { ExportModal } from './components/ExportModal';
 import { FirefliesDuskBg } from './components/FirefliesDuskBg';
 import { ImportModal } from './components/ImportModal';
+import { LifeProjectsView } from './components/LifeProjectsView';
 import { MobileDocsList } from './components/MobileDocsList';
 import { MobileQuickCapture } from './components/MobileQuickCapture';
 import { OutlineEditor } from './components/OutlineEditor';
@@ -13,7 +14,7 @@ import { TreeDiagramView } from './components/TreeDiagramView';
 import { useGitHubSync } from './store/useGitHubSync';
 import { useNotesStore } from './store/useNotesStore';
 
-type MobileTab = 'docs' | 'capture' | 'outline' | 'diagram';
+type MobileTab = 'docs' | 'capture' | 'outline' | 'diagram' | 'projects';
 
 function useIsMobileViewport() {
   const [isMobile, setIsMobile] = useState(() =>
@@ -35,6 +36,8 @@ export function App() {
   const {
     docs,
     folders,
+    projects,
+    badges,
     deletedDocIds,
     activeDoc,
     focusNodeId,
@@ -60,6 +63,12 @@ export function App() {
     renameDocument,
     updateActiveNodes,
     applySyncedDocs,
+    createLifeProject,
+    updateLifeProject,
+    logProjectProgress,
+    deleteLifeProject,
+    awardBadge,
+    deleteBadge,
     undo,
     redo,
   } = useNotesStore();
@@ -67,6 +76,8 @@ export function App() {
   const sync = useGitHubSync({
     docs,
     folders,
+    projects,
+    badges,
     deletedDocIds,
     onApplySynced: applySyncedDocs,
   });
@@ -75,6 +86,7 @@ export function App() {
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('docs');
+  const [desktopProjectsOpen, setDesktopProjectsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -86,6 +98,7 @@ export function App() {
   const diagramTitle = focusedNode ? focusedNode.text || activeDoc.title : activeDoc.title;
   const diagramNodes = focusedNode ? focusedNode.children : activeDoc.nodes;
   const inboxDoc = docs.find((d) => d.title === '灵感收件箱') ?? null;
+  const activeProjectsCount = projects.filter((p) => p.status === 'active').length;
   const syncRepoLabel =
     sync.config.owner && sync.config.repo
       ? `${sync.config.owner}/${sync.config.repo}`
@@ -114,12 +127,13 @@ export function App() {
     importMarkdownBatch(loaded, 'new-doc');
   };
 
-  const showOutline = isMobile
+  const showProjects = isMobile ? mobileTab === 'projects' : desktopProjectsOpen;
+  const showOutline = !showProjects && (isMobile
     ? mobileTab === 'outline'
-    : viewMode === 'outline' || viewMode === 'split';
-  const showDiagram = isMobile
+    : viewMode === 'outline' || viewMode === 'split');
+  const showDiagram = !showProjects && (isMobile
     ? mobileTab === 'diagram'
-    : viewMode === 'diagram' || viewMode === 'split';
+    : viewMode === 'diagram' || viewMode === 'split');
 
   return (
     <div
@@ -137,14 +151,27 @@ export function App() {
           folders={folders}
           activeDocId={activeDoc.id}
           inboxDoc={inboxDoc}
+          projectsViewOpen={desktopProjectsOpen}
+          activeProjectsCount={activeProjectsCount}
+          badgesCount={badges.length}
           syncStatus={sync.status}
           syncRepoLabel={syncRepoLabel}
-          onSelectDoc={selectDoc}
-          onOpenInbox={openOrCreateInbox}
+          onSelectDoc={(id) => {
+            setDesktopProjectsOpen(false);
+            selectDoc(id);
+          }}
+          onOpenInbox={() => {
+            setDesktopProjectsOpen(false);
+            openOrCreateInbox();
+          }}
+          onOpenProjects={() => setDesktopProjectsOpen(true)}
           onQuickCaptureInbox={(text) => {
             quickCapture(text, 'inbox');
           }}
-          onCreateDoc={(folder) => createDocument(undefined, folder)}
+          onCreateDoc={(folder) => {
+            setDesktopProjectsOpen(false);
+            createDocument(undefined, folder);
+          }}
           onDeleteDoc={deleteDocument}
           onCreateFolder={createFolder}
           onRenameFolder={renameFolder}
@@ -167,6 +194,9 @@ export function App() {
               folders={folders}
               activeDocId={activeDoc.id}
               inboxDoc={inboxDoc}
+              projectsViewOpen={mobileTab === 'projects'}
+              activeProjectsCount={activeProjectsCount}
+              badgesCount={badges.length}
               syncStatus={sync.status}
               syncRepoLabel={syncRepoLabel}
               isMobileDrawer
@@ -178,6 +208,7 @@ export function App() {
                 openOrCreateInbox();
                 setMobileTab('outline');
               }}
+              onOpenProjects={() => setMobileTab('projects')}
               onQuickCaptureInbox={(text) => {
                 quickCapture(text, 'inbox');
               }}
@@ -204,8 +235,8 @@ export function App() {
 
         <div className="relative z-10 flex h-full w-full flex-col overflow-hidden">
           <TopBar
-            docTitle={activeDoc.title}
-            breadcrumbPath={breadcrumbPath}
+            docTitle={showProjects ? '人生项目' : activeDoc.title}
+            breadcrumbPath={showProjects ? [] : breadcrumbPath}
             sidebarOpen={isMobile ? mobileDrawerOpen : desktopSidebarOpen}
             viewMode={viewMode}
             theme={diagramTheme}
@@ -217,8 +248,14 @@ export function App() {
                 ? setMobileDrawerOpen((o) => !o)
                 : setDesktopSidebarOpen((o) => !o)
             }
-            onSelectBreadcrumb={setFocusNodeId}
-            onChangeViewMode={setViewMode}
+            onSelectBreadcrumb={(nodeId) => {
+              setDesktopProjectsOpen(false);
+              setFocusNodeId(nodeId);
+            }}
+            onChangeViewMode={(mode) => {
+              setDesktopProjectsOpen(false);
+              setViewMode(mode);
+            }}
             onChangeTheme={setDiagramTheme}
             onUndo={undo}
             onRedo={redo}
@@ -235,6 +272,8 @@ export function App() {
                   folders={folders}
                   activeDocId={activeDoc.id}
                   inboxDoc={inboxDoc}
+                  activeProjectsCount={activeProjectsCount}
+                  badgesCount={badges.length}
                   theme={diagramTheme}
                   onSelectDoc={(id) => {
                     selectDoc(id);
@@ -244,6 +283,7 @@ export function App() {
                     openOrCreateInbox();
                     setMobileTab('outline');
                   }}
+                  onOpenProjects={() => setMobileTab('projects')}
                   onCreateDoc={(folder) => {
                     createDocument(undefined, folder);
                     setMobileTab('outline');
@@ -253,6 +293,28 @@ export function App() {
                   onDeleteFolder={deleteFolder}
                   onMoveDocToFolder={moveDocumentToFolder}
                   onOpenImport={() => setImportOpen(true)}
+                />
+              </section>
+            )}
+
+            {showProjects && (
+              <section className="min-w-0 flex-1">
+                <LifeProjectsView
+                  projects={projects}
+                  badges={badges}
+                  docs={docs}
+                  theme={diagramTheme}
+                  onCreateProject={createLifeProject}
+                  onUpdateProject={updateLifeProject}
+                  onLogProgress={logProjectProgress}
+                  onDeleteProject={deleteLifeProject}
+                  onAwardBadge={awardBadge}
+                  onDeleteBadge={deleteBadge}
+                  onOpenProjectDoc={(docId) => {
+                    selectDoc(docId);
+                    setDesktopProjectsOpen(false);
+                    if (isMobile) setMobileTab('outline');
+                  }}
                 />
               </section>
             )}

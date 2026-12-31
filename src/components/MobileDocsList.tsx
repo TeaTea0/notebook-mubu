@@ -12,6 +12,7 @@ import {
   Inbox,
   Plus,
   Search,
+  Target,
   Trash2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -23,9 +24,12 @@ interface MobileDocsListProps {
   folders: string[];
   activeDocId: string;
   inboxDoc: NoteDocument | null;
+  activeProjectsCount: number;
+  badgesCount: number;
   theme: DiagramThemeId;
   onSelectDoc: (id: string) => void;
   onOpenInbox: () => void;
+  onOpenProjects: () => void;
   onCreateDoc: (folder?: string) => void;
   onDeleteDoc: (id: string) => void;
   onCreateFolder: (name: string) => void;
@@ -59,9 +63,12 @@ export function MobileDocsList({
   folders,
   activeDocId,
   inboxDoc,
+  activeProjectsCount,
+  badgesCount,
   theme,
   onSelectDoc,
   onOpenInbox,
+  onOpenProjects,
   onCreateDoc,
   onDeleteDoc,
   onCreateFolder,
@@ -400,24 +407,44 @@ export function MobileDocsList({
           </div>
         ) : (
           <>
-            {/* Pinned 灵感收件箱 entry */}
-            <button
-              type="button"
-              onClick={onOpenInbox}
-              className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition ${
-                isDusk
-                  ? 'dusk-glass border-white/14 text-[#f1f5f4] hover:border-[#ffd966]/40'
-                  : 'border-stone-200/90 bg-white text-stone-900 shadow-2xs'
-              }`}
-            >
-              <span className="flex items-center gap-2.5 text-sm font-medium">
-                <Inbox className={`h-4 w-4 ${isDusk ? 'text-[#ffd966]' : 'text-[#C2410C]'}`} />
-                灵感收件箱
-              </span>
-              <span className={`text-xs ${isDusk ? 'text-[#bcc6ce]' : 'text-stone-500'}`}>
-                {inboxCount > 0 ? `${inboxCount} 条待整理` : '随时记录'}
-              </span>
-            </button>
+            {/* Pinned 灵感收件箱 & 人生项目 entries */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onOpenInbox}
+                className={`flex flex-col justify-between rounded-2xl border px-3.5 py-3 text-left transition ${
+                  isDusk
+                    ? 'dusk-glass border-white/14 text-[#f1f5f4] hover:border-[#ffd966]/40'
+                    : 'border-stone-200/90 bg-white text-stone-900 shadow-2xs'
+                }`}
+              >
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  <Inbox className={`h-4 w-4 ${isDusk ? 'text-[#ffd966]' : 'text-[#C2410C]'}`} />
+                  灵感收件箱
+                </span>
+                <span className={`mt-1.5 text-[11px] ${isDusk ? 'text-[#bcc6ce]' : 'text-stone-500'}`}>
+                  {inboxCount > 0 ? `${inboxCount} 条待整理` : '随时记录'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenProjects}
+                className={`flex flex-col justify-between rounded-2xl border px-3.5 py-3 text-left transition ${
+                  isDusk
+                    ? 'dusk-glass border-white/14 text-[#f1f5f4] hover:border-[#ffd966]/40'
+                    : 'border-stone-200/90 bg-white text-stone-900 shadow-2xs'
+                }`}
+              >
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  <Target className={`h-4 w-4 ${isDusk ? 'text-[#ffd966]' : 'text-[#C2410C]'}`} />
+                  人生项目
+                </span>
+                <span className={`mt-1.5 text-[11px] ${isDusk ? 'text-[#bcc6ce]' : 'text-stone-500'}`}>
+                  {activeProjectsCount} 进行中 · {badgesCount} 勋章
+                </span>
+              </button>
+            </div>
 
             {/* Clean 2-tab switcher: 全部文档 / 最近编辑 */}
             <div

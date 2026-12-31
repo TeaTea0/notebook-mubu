@@ -1,12 +1,32 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createNode, generateId, parseMarkdownDocument } from '../core/markdown';
 import { findNodeById, findNodePath } from '../core/outlineOps';
+import {
+  LIFE_PROJECTS_FOLDER,
+  appendProgressLogToNodes,
+  clampProgress,
+  createBadgeRecord,
+  createLifeProjectOutlineNodes,
+  createProjectRecord,
+  parseProjectsManifest,
+  serializeProjectsManifest,
+} from '../core/projects';
 import { createInitialSampleDocs } from '../core/sampleDocs';
-import type { DiagramThemeId, NoteDocument, OutlineNode, ViewMode } from '../core/types';
+import type {
+  BadgeIconId,
+  DiagramThemeId,
+  LifeProject,
+  NoteDocument,
+  OutlineNode,
+  ProjectBadge,
+  ProjectStatus,
+  ViewMode,
+} from '../core/types';
 
 const STORAGE_KEY = 'notebook_mubu_docs_v1';
 const DELETED_IDS_KEY = 'notebook_mubu_deleted_ids_v1';
 const FOLDERS_KEY = 'notebook_mubu_folders_v1';
+const PROJECTS_KEY = 'notebook_mubu_projects_v1';
 const MAX_HISTORY = 60;
 
 interface HistoryState {
@@ -52,9 +72,24 @@ function loadCustomFolders(): string[] {
   }
 }
 
+function loadProjectsState(): { projects: LifeProject[]; badges: ProjectBadge[] } {
+  try {
+    const raw = localStorage.getItem(PROJECTS_KEY);
+    if (!raw) return { projects: [], badges: [] };
+    const parsed = parseProjectsManifest(raw);
+    return { projects: parsed.projects, badges: parsed.badges };
+  } catch {
+    return { projects: [], badges: [] };
+  }
+}
+
 export function useNotesStore() {
   const [docs, setDocs] = useState<NoteDocument[]>(() => loadInitialDocs());
   const [customFolders, setCustomFolders] = useState<string[]>(() => loadCustomFolders());
+  const [projectsState, setProjectsState] = useState<{
+    projects: LifeProject[];
+    badges: ProjectBadge[];
+  }>(() => loadProjectsState());
   const [deletedDocIds, setDeletedDocIds] = useState<string[]>(() => loadDeletedIds());
   const [activeDocId, setActiveDocId] = useState<string>(() => docs[0]?.id ?? '');
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
@@ -77,6 +112,14 @@ export function useNotesStore() {
       // Ignore storage quota errors gracefully
     }
   }, [customFolders]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PROJECTS_KEY, serializeProjectsManifest(projectsState));
+    } catch {
+      // Ignore storage quota errors gracefully
+    }
+  }, [projectsState]);
 
   useEffect(() => {
     try {
@@ -400,10 +443,22 @@ export function useNotesStore() {
   );
 
   const applySyncedDocs = useCallback(
-    (syncedDocs: NoteDocument[], remainingDeletedIds: string[], syncedFolders?: string[]) => {
+    (
+      syncedDocs: NoteDocument[],
+      remainingDeletedIds: string[],
+      syncedFolders?: string[],
+      syncedProjects?: LifeProject[],
+      syncedBadges?: ProjectBadge[],
+    ) => {
       setDeletedDocIds(remainingDeletedIds);
       if (syncedFolders !== undefined) {
         setCustomFolders(syncedFolders);
+      }
+      if (syncedProjects !== undefined || syncedBadges !== undefined) {
+        setProjectsState((prev) => ({
+          projects: syncedProjects ?? prev.projects,
+          badges: syncedBadges ?? prev.badges,
+        }));
       }
       if (syncedDocs.length === 0) return;
 
@@ -414,6 +469,145 @@ export function useNotesStore() {
     },
     [],
   );
+
+  const createLifeProject = useCallback((params: { title: string; goal?: string }) => {
+    const title = params.title.trim() || '未命名人生项目';
+    const goal = params.goal?.trim() ?? '';
+    const now = new Date().toISOString();
+    const docId = generateId('doc');
+
+    const newDoc: NoteDocument = {
+      id: docId,
+      title,
+      folder: LIFE_PROJECTS_FOLDER,
+      createdAt: now,
+      updatedAt: now,
+      nodes: createLifeProjectOutlineNodes(goal),
+    };
+
+    const project = createProjectRecord({ title, docId, goal, now });
+
+    setCustomFolders((prev) =>
+      prev.includes(LIFE_PROJECTS_FOLDER) ? prev : [...prev, LIFE_PROJECTS_FOLDER],
+    );
+    setDocs((prev) => [newDoc, ...prev]);
+    setProjectsState((prev) => ({
+      ...prev,
+      projects: [project, ...prev.projects],
+    }));
+
+    return project;
+  }, []);
+
+  const updateLifeProject = useCallback(
+    (
+      projectId: string,
+      patch: Partial<Pick<LifeProject, 'title' | 'goal' | 'status' | 'progress' | 'currentBlocker'>>,
+    ) => {
+      const now = new Date().toISOString();
+      setProjectsState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => {
+          if (p.id !== projectId) return p;
+          const nextStatus: ProjectStatus = patch.status ?? p.status;
+          const nextProgress =
+            patch.progress !== undefined
+              ? clampProgress(patch.progress)
+              : nextStatus === 'completed'
+                ? 100
+                : p.progress;
+          const nextBlocker =
+            patch.currentBlocker !== undefined
+              ? patch.currentBlocker.trim() || undefined
+              : p.currentBlocker;
+          const updated: LifeProject = {
+            ...p,
+            title: patch.title !== undefined ? patch.title.trim() || p.title : p.title,
+            goal: patch.goal !== undefined ? patch.goal.trim() : p.goal,
+            status: nextStatus,
+            progress: nextProgress,
+            updatedAt: now,
+            lastProgressAt:
+              patch.progress !== undefined && nextProgress > p.progress ? now : p.lastProgressAt,
+          };
+          if (nextBlocker) {
+            updated.currentBlocker = nextBlocker;
+          } else {
+            delete updated.currentBlocker;
+          }
+          return updated;
+        }),
+      }));
+    },
+    [],
+  );
+
+  const logProjectProgress = useCallback(
+    (projectId: string, entryText: string, nextProgress?: number) => {
+      const clean = entryText.trim();
+      const target = projectsState.projects.find((p) => p.id === projectId);
+      if (!target) return;
+      const now = new Date().toISOString();
+
+      if (clean) {
+        setDocs((prev) =>
+          prev.map((d) =>
+            d.id === target.docId
+              ? {
+                  ...d,
+                  nodes: appendProgressLogToNodes(d.nodes, clean),
+                  updatedAt: now,
+                }
+              : d,
+          ),
+        );
+      }
+
+      setProjectsState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => {
+          if (p.id !== projectId) return p;
+          const resolvedProgress =
+            nextProgress !== undefined ? clampProgress(nextProgress) : p.progress;
+          return {
+            ...p,
+            progress: resolvedProgress,
+            status: resolvedProgress >= 100 ? 'completed' : p.status === 'paused' ? 'active' : p.status,
+            updatedAt: now,
+            lastProgressAt: now,
+          };
+        }),
+      }));
+    },
+    [projectsState.projects],
+  );
+
+  const deleteLifeProject = useCallback((projectId: string) => {
+    // Only removes the project card; preserves the underlying .md note safely
+    setProjectsState((prev) => ({
+      ...prev,
+      projects: prev.projects.filter((p) => p.id !== projectId),
+    }));
+  }, []);
+
+  const awardBadge = useCallback(
+    (params: { title: string; reason: string; projectId?: string; icon?: BadgeIconId }) => {
+      const badge = createBadgeRecord(params);
+      setProjectsState((prev) => ({
+        ...prev,
+        badges: [badge, ...prev.badges],
+      }));
+      return badge;
+    },
+    [],
+  );
+
+  const deleteBadge = useCallback((badgeId: string) => {
+    setProjectsState((prev) => ({
+      ...prev,
+      badges: prev.badges.filter((b) => b.id !== badgeId),
+    }));
+  }, []);
 
   const canUndo = activeDoc ? (historyByDoc[activeDoc.id]?.past.length ?? 0) > 0 : false;
   const canRedo = activeDoc ? (historyByDoc[activeDoc.id]?.future.length ?? 0) > 0 : false;
@@ -476,6 +670,8 @@ export function useNotesStore() {
   return {
     docs,
     folders,
+    projects: projectsState.projects,
+    badges: projectsState.badges,
     deletedDocIds,
     activeDoc,
     focusNodeId,
@@ -501,6 +697,12 @@ export function useNotesStore() {
     renameDocument,
     updateActiveNodes,
     applySyncedDocs,
+    createLifeProject,
+    updateLifeProject,
+    logProjectProgress,
+    deleteLifeProject,
+    awardBadge,
+    deleteBadge,
     undo,
     redo,
   };

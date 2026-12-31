@@ -4,7 +4,12 @@ import {
   serializeMarkdownDocument,
   serializeNodesAsList,
 } from './markdown';
-import type { NoteDocument } from './types';
+import {
+  mergeProjectsManifest,
+  parseProjectsManifest,
+  serializeProjectsManifest,
+} from './projects';
+import type { LifeProject, NoteDocument, ProjectBadge } from './types';
 
 export interface GitHubSyncConfig {
   owner: string;
@@ -35,12 +40,15 @@ export interface SyncSummary {
 export interface SyncRunResult {
   docs: NoteDocument[];
   folders?: string[];
+  projects?: LifeProject[];
+  badges?: ProjectBadge[];
   metadata: SyncMetadataMap;
   remainingDeletedIds: string[];
   summary: SyncSummary;
 }
 
 const FOLDERS_META_KEY = '__folders__';
+const PROJECTS_META_KEY = '__projects__';
 
 function parseFoldersManifest(raw: string): string[] {
   try {
@@ -385,6 +393,8 @@ export async function syncNotesWithGitHub(params: {
   config: GitHubSyncConfig;
   localDocs: NoteDocument[];
   localFolders?: string[];
+  localProjects?: LifeProject[];
+  localBadges?: ProjectBadge[];
   metadata: SyncMetadataMap;
   deletedDocIds?: string[];
   fetchImpl?: typeof fetch;
@@ -393,6 +403,8 @@ export async function syncNotesWithGitHub(params: {
     config,
     localDocs,
     localFolders,
+    localProjects,
+    localBadges,
     metadata,
     deletedDocIds = [],
     fetchImpl = fetch,
@@ -400,7 +412,9 @@ export async function syncNotesWithGitHub(params: {
 
   const allRemoteFiles = await listRemoteFolderFiles(config, fetchImpl);
   const foldersManifestPath = `${normalizeFolder(config.folder)}/_folders.json`;
+  const projectsManifestPath = `${normalizeFolder(config.folder)}/_projects.json`;
   const remoteFoldersEntry = allRemoteFiles.find((item) => item.path === foldersManifestPath);
+  const remoteProjectsEntry = allRemoteFiles.find((item) => item.path === projectsManifestPath);
   const remoteEntries = allRemoteFiles.filter((item) => item.name.toLowerCase().endsWith('.md'));
   const remoteByPath = new Map(remoteEntries.map((entry) => [entry.path, entry]));
 
@@ -786,9 +800,110 @@ export async function syncNotesWithGitHub(params: {
     }
   }
 
+  // 5. Sync life projects & badges manifest (_projects.json) with conflict-safe merge
+  let syncedProjects: LifeProject[] | undefined;
+  let syncedBadges: ProjectBadge[] | undefined;
+  const hasProjectsInput = localProjects !== undefined || localBadges !== undefined;
+  const cleanLocalProjects = localProjects ?? [];
+  const cleanLocalBadges = localBadges ?? [];
+  const localProjectsContent = serializeProjectsManifest({
+    projects: cleanLocalProjects,
+    badges: cleanLocalBadges,
+  });
+  const projectsMeta = nextMetadata[PROJECTS_META_KEY];
+  const localProjectsDirty = projectsMeta
+    ? projectsMeta.lastSyncedContent !== localProjectsContent
+    : cleanLocalProjects.length > 0 || cleanLocalBadges.length > 0;
+  const remoteProjectsChanged = Boolean(
+    remoteProjectsEntry && (!projectsMeta || remoteProjectsEntry.sha !== projectsMeta.sha),
+  );
+
+  if (
+    remoteProjectsEntry ||
+    (hasProjectsInput && (cleanLocalProjects.length > 0 || cleanLocalBadges.length > 0)) ||
+    projectsMeta
+  ) {
+    if (!localProjectsDirty && remoteProjectsChanged && remoteProjectsEntry) {
+      const remoteManifest = await fetchRemoteFileContent(
+        config,
+        remoteProjectsEntry.path,
+        fetchImpl,
+      );
+      if (remoteManifest) {
+        const parsed = parseProjectsManifest(remoteManifest.content);
+        syncedProjects = parsed.projects;
+        syncedBadges = parsed.badges;
+        nextMetadata[PROJECTS_META_KEY] = {
+          path: remoteProjectsEntry.path,
+          sha: remoteManifest.sha,
+          lastSyncedContent: remoteManifest.content,
+        };
+      }
+    } else if (localProjectsDirty && !remoteProjectsChanged) {
+      const putRes = await putRemoteFile(
+        config,
+        projectsManifestPath,
+        localProjectsContent,
+        'sync: update life projects',
+        remoteProjectsEntry?.sha,
+        fetchImpl,
+      );
+      syncedProjects = cleanLocalProjects;
+      syncedBadges = cleanLocalBadges;
+      nextMetadata[PROJECTS_META_KEY] = {
+        path: putRes.path,
+        sha: putRes.sha,
+        lastSyncedContent: localProjectsContent,
+      };
+    } else if (localProjectsDirty && remoteProjectsChanged && remoteProjectsEntry) {
+      const remoteManifest = await fetchRemoteFileContent(
+        config,
+        remoteProjectsEntry.path,
+        fetchImpl,
+      );
+      const remoteParsed = remoteManifest
+        ? parseProjectsManifest(remoteManifest.content)
+        : { projects: [], badges: [] };
+      const merged = mergeProjectsManifest(remoteParsed, {
+        projects: cleanLocalProjects,
+        badges: cleanLocalBadges,
+      });
+      const mergedContent = serializeProjectsManifest(merged);
+      if (!remoteManifest || mergedContent !== remoteManifest.content) {
+        const putRes = await putRemoteFile(
+          config,
+          projectsManifestPath,
+          mergedContent,
+          'sync: merge life projects',
+          remoteManifest?.sha,
+          fetchImpl,
+        );
+        nextMetadata[PROJECTS_META_KEY] = {
+          path: putRes.path,
+          sha: putRes.sha,
+          lastSyncedContent: mergedContent,
+        };
+      } else {
+        nextMetadata[PROJECTS_META_KEY] = {
+          path: remoteProjectsEntry.path,
+          sha: remoteManifest.sha,
+          lastSyncedContent: remoteManifest.content,
+        };
+      }
+      syncedProjects = merged.projects;
+      syncedBadges = merged.badges;
+    } else if (!remoteProjectsEntry && projectsMeta && !localProjectsDirty) {
+      delete nextMetadata[PROJECTS_META_KEY];
+      syncedProjects = [];
+      syncedBadges = [];
+    }
+  }
+
   return {
     docs: finalDocs,
     ...(syncedFolders !== undefined ? { folders: syncedFolders } : {}),
+    ...(syncedProjects !== undefined ? { projects: syncedProjects } : {}),
+    ...(syncedBadges !== undefined ? { badges: syncedBadges } : {}),
     metadata: nextMetadata,
     remainingDeletedIds,
     summary,
