@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   base64ToUtf8,
+  reconcileSyncedDocsWithLiveLocal,
   syncNotesWithGitHub,
   testGitHubConnection,
   utf8ToBase64,
@@ -505,5 +506,60 @@ describe('githubSync core engine', () => {
     expect(iphoneSync.docs).toHaveLength(0);
     expect(iphoneSync.projects?.[0].title).toBe('公众号持续写作');
     expect(iphoneSync.badges?.[0].title).toBe('破冰起航');
+  });
+
+  it('never rolls back in-flight typing or unmounts node IDs when background sync completes', () => {
+    const nodeA = createNode('今天天气真');
+    const snapshotDoc: NoteDocument = {
+      id: 'doc_typing',
+      title: '随手记',
+      createdAt: '2026-12-31T00:00:00.000Z',
+      updatedAt: '2026-12-31T00:00:00.000Z',
+      nodes: [nodeA],
+    };
+
+    // Case 1: User typed more chars & pressed Enter while sync was in-flight
+    const newLineNode = createNode('刚刚回车新建的一行');
+    const liveTypingDoc: NoteDocument = {
+      ...snapshotDoc,
+      updatedAt: '2026-12-31T00:00:02.000Z',
+      nodes: [{ ...nodeA, text: '今天天气真不错，出去散步' }, newLineNode],
+    };
+
+    const inFlightRes = reconcileSyncedDocsWithLiveLocal({
+      snapshotDocs: [snapshotDoc],
+      syncedDocs: [snapshotDoc],
+      liveLocalDocs: [liveTypingDoc],
+    });
+
+    expect(inFlightRes.changed).toBe(false);
+    expect(inFlightRes.hasUnsavedInFlightChanges).toBe(true);
+    expect(inFlightRes.docs[0]).toBe(liveTypingDoc);
+    expect(inFlightRes.docs[0].nodes[0].text).toBe('今天天气真不错，出去散步');
+    expect(inFlightRes.docs[0].nodes[1].id).toBe(newLineNode.id);
+
+    // Case 2: Pure push / identical content returns changed=false and preserves exact ref
+    const purePushRes = reconcileSyncedDocsWithLiveLocal({
+      snapshotDocs: [snapshotDoc],
+      syncedDocs: [{ ...snapshotDoc, nodes: [createNode('今天天气真')] }],
+      liveLocalDocs: [snapshotDoc],
+    });
+    expect(purePushRes.changed).toBe(false);
+    expect(purePushRes.docs[0]).toBe(snapshotDoc);
+
+    // Case 3: Genuine remote pull preserves existing node IDs for unchanged rows so cursor/fold state survives
+    const pulledDoc: NoteDocument = {
+      ...snapshotDoc,
+      updatedAt: '2026-12-31T00:05:00.000Z',
+      nodes: [createNode('今天天气真'), createNode('手机端新补的一条')],
+    };
+    const pullRes = reconcileSyncedDocsWithLiveLocal({
+      snapshotDocs: [snapshotDoc],
+      syncedDocs: [pulledDoc],
+      liveLocalDocs: [snapshotDoc],
+    });
+    expect(pullRes.changed).toBe(true);
+    expect(pullRes.docs[0].nodes[0].id).toBe(nodeA.id);
+    expect(pullRes.docs[0].nodes[1].text).toBe('手机端新补的一条');
   });
 });

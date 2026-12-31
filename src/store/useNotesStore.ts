@@ -444,7 +444,7 @@ export function useNotesStore() {
 
   const applySyncedDocs = useCallback(
     (
-      syncedDocs: NoteDocument[],
+      syncedDocs: NoteDocument[] | undefined,
       remainingDeletedIds: string[],
       syncedFolders?: string[],
       syncedProjects?: LifeProject[],
@@ -460,7 +460,7 @@ export function useNotesStore() {
           badges: syncedBadges ?? prev.badges,
         }));
       }
-      if (syncedDocs.length === 0) return;
+      if (!syncedDocs || syncedDocs.length === 0) return;
 
       setDocs(syncedDocs);
       setActiveDocId((curr) =>

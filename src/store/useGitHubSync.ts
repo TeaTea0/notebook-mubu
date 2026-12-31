@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getDocumentFingerprint,
+  reconcileSyncedDocsWithLiveLocal,
   syncNotesWithGitHub,
   testGitHubConnection,
   type ConnectionTestResult,
@@ -56,7 +57,7 @@ export function useGitHubSync(params: {
   badges: ProjectBadge[];
   deletedDocIds: string[];
   onApplySynced: (
-    docs: NoteDocument[],
+    docs: NoteDocument[] | undefined,
     remainingDeletedIds: string[],
     syncedFolders?: string[],
     syncedProjects?: LifeProject[],
@@ -74,6 +75,8 @@ export function useGitHubSync(params: {
   const [lastError, setLastError] = useState<string | null>(null);
 
   const inFlightRef = useRef(false);
+  const pendingFollowUpRef = useRef(false);
+  const followUpTimerRef = useRef<number | null>(null);
   const suppressAutoSyncRef = useRef(false);
   const lastForegroundSyncAtRef = useRef(0);
   const docsRef = useRef(docs);
@@ -149,34 +152,117 @@ export function useGitHubSync(params: {
         setStatus('unconfigured');
         return null;
       }
-      if (inFlightRef.current) return null;
+      if (inFlightRef.current) {
+        pendingFollowUpRef.current = true;
+        return null;
+      }
+
+      if (followUpTimerRef.current !== null) {
+        window.clearTimeout(followUpTimerRef.current);
+        followUpTimerRef.current = null;
+      }
 
       inFlightRef.current = true;
+      let shouldFollowUp = false;
       setStatus('syncing');
       setLastError(null);
 
       try {
+        // Capture pre-flight snapshots so any edits made while the network request is in flight are preserved
+        const snapshotDocs = docsRef.current;
+        const snapshotFolders = foldersRef.current;
+        const snapshotProjects = projectsRef.current;
+        const snapshotBadges = badgesRef.current;
+        const snapshotDeletedIds = deletedRef.current;
+        const snapshotFoldersSig = snapshotFolders.join('\u0001');
+        const snapshotProjectsSig = serializeProjectsManifest({
+          projects: snapshotProjects,
+          badges: snapshotBadges,
+        });
+
         // Reload freshest metadata from localStorage so multiple open tabs never use stale SHAs
         const freshMeta = loadMeta();
         const result = await syncNotesWithGitHub({
           config: activeCfg,
-          localDocs: docsRef.current,
-          localFolders: foldersRef.current,
-          localProjects: projectsRef.current,
-          localBadges: badgesRef.current,
+          localDocs: snapshotDocs,
+          localFolders: snapshotFolders,
+          localProjects: snapshotProjects,
+          localBadges: snapshotBadges,
           metadata: Object.keys(freshMeta).length > 0 ? freshMeta : metaRef.current,
-          deletedDocIds: deletedRef.current,
+          deletedDocIds: snapshotDeletedIds,
         });
 
         persistMetadata(result.metadata);
-        suppressAutoSyncRef.current = true;
-        onApplySynced(
-          result.docs,
-          result.remainingDeletedIds,
-          result.folders,
-          result.projects,
-          result.badges,
+
+        const reconciled = reconcileSyncedDocsWithLiveLocal({
+          snapshotDocs,
+          syncedDocs: result.docs,
+          liveLocalDocs: docsRef.current,
+          liveDeletedIds: deletedRef.current,
+        });
+
+        // Keep any deletions made locally while sync was in flight
+        const snapshotDeletedSet = new Set(snapshotDeletedIds);
+        const newInFlightDeletions = deletedRef.current.filter((id) => !snapshotDeletedSet.has(id));
+        const nextDeletedIds = Array.from(
+          new Set([...result.remainingDeletedIds, ...newInFlightDeletions]),
         );
+
+        // Only overwrite folders / projects if they weren't edited locally during the in-flight request
+        const liveFoldersSig = foldersRef.current.join('\u0001');
+        const nextFolders =
+          result.folders !== undefined &&
+          liveFoldersSig === snapshotFoldersSig &&
+          result.folders.join('\u0001') !== liveFoldersSig
+            ? result.folders
+            : undefined;
+
+        const liveProjectsSig = serializeProjectsManifest({
+          projects: projectsRef.current,
+          badges: badgesRef.current,
+        });
+        const syncedProjectsSig =
+          result.projects !== undefined || result.badges !== undefined
+            ? serializeProjectsManifest({
+                projects: result.projects ?? snapshotProjects,
+                badges: result.badges ?? snapshotBadges,
+              })
+            : null;
+        const applyProjects =
+          syncedProjectsSig !== null &&
+          liveProjectsSig === snapshotProjectsSig &&
+          syncedProjectsSig !== liveProjectsSig;
+
+        const hasAnyInFlightLocalEdits =
+          reconciled.hasUnsavedInFlightChanges ||
+          liveFoldersSig !== snapshotFoldersSig ||
+          liveProjectsSig !== snapshotProjectsSig ||
+          newInFlightDeletions.length > 0;
+
+        if (hasAnyInFlightLocalEdits && activeCfg.autoSync) {
+          shouldFollowUp = true;
+        }
+
+        const willMutateContentKey =
+          reconciled.changed ||
+          nextFolders !== undefined ||
+          applyProjects ||
+          nextDeletedIds.join(',') !== deletedRef.current.join(',');
+
+        if (willMutateContentKey && !hasAnyInFlightLocalEdits) {
+          suppressAutoSyncRef.current = true;
+        }
+
+        if (willMutateContentKey) {
+          onApplySynced(
+            reconciled.changed ? reconciled.docs : undefined,
+            nextDeletedIds,
+            nextFolders,
+            applyProjects ? result.projects : undefined,
+            applyProjects ? result.badges : undefined,
+          );
+        }
+
         setLastSummary(result.summary);
         setStatus(result.summary.conflicts > 0 ? 'conflict' : 'synced');
         lastForegroundSyncAtRef.current = Date.now();
@@ -188,6 +274,15 @@ export function useGitHubSync(params: {
         return null;
       } finally {
         inFlightRef.current = false;
+        if ((shouldFollowUp || pendingFollowUpRef.current) && configRef.current.autoSync) {
+          pendingFollowUpRef.current = false;
+          followUpTimerRef.current = window.setTimeout(() => {
+            followUpTimerRef.current = null;
+            if (!inFlightRef.current && navigator.onLine !== false) {
+              void runSync();
+            }
+          }, 3500);
+        }
       }
     },
     [onApplySynced, persistMetadata],
@@ -216,6 +311,11 @@ export function useGitHubSync(params: {
       return;
     }
 
+    if (followUpTimerRef.current !== null) {
+      window.clearTimeout(followUpTimerRef.current);
+      followUpTimerRef.current = null;
+    }
+
     const timer = window.setTimeout(() => {
       if (navigator.onLine !== false) {
         void runSync();
@@ -224,6 +324,15 @@ export function useGitHubSync(params: {
 
     return () => window.clearTimeout(timer);
   }, [contentChangeKey, config, runSync]);
+
+  // Clean up any scheduled follow-up sync timer on unmount
+  useEffect(() => {
+    return () => {
+      if (followUpTimerRef.current !== null) {
+        window.clearTimeout(followUpTimerRef.current);
+      }
+    };
+  }, []);
 
   // Pull latest remote changes when returning to the app (crucial for iPhone PWA background resume!)
   useEffect(() => {

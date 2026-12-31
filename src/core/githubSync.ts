@@ -9,7 +9,7 @@ import {
   parseProjectsManifest,
   serializeProjectsManifest,
 } from './projects';
-import type { LifeProject, NoteDocument, ProjectBadge } from './types';
+import type { LifeProject, NoteDocument, OutlineNode, ProjectBadge } from './types';
 
 export interface GitHubSyncConfig {
   owner: string;
@@ -907,5 +907,154 @@ export async function syncNotesWithGitHub(params: {
     metadata: nextMetadata,
     remainingDeletedIds,
     summary,
+  };
+}
+
+/**
+ * Reuse existing node IDs and collapsed UI flags wherever pulled remote nodes match
+ * the previous local tree structure/text, preventing unnecessary DOM remounts & focus loss.
+ */
+function preserveMatchingNodeIds(
+  prevNodes: OutlineNode[],
+  nextNodes: OutlineNode[],
+): OutlineNode[] {
+  const usedPrevIds = new Set<string>();
+
+  return nextNodes.map((nextNode, idx) => {
+    let matched: OutlineNode | undefined;
+    const atSameIdx = prevNodes[idx];
+    if (atSameIdx && !usedPrevIds.has(atSameIdx.id) && atSameIdx.text === nextNode.text) {
+      matched = atSameIdx;
+    } else {
+      matched = prevNodes.find((p) => !usedPrevIds.has(p.id) && p.text === nextNode.text);
+    }
+
+    if (matched) {
+      usedPrevIds.add(matched.id);
+      return {
+        ...nextNode,
+        id: matched.id,
+        ...(matched.collapsed ? { collapsed: true } : {}),
+        children: preserveMatchingNodeIds(matched.children, nextNode.children),
+      };
+    }
+
+    return nextNode;
+  });
+}
+
+export interface ReconcileSyncedDocsResult {
+  docs: NoteDocument[];
+  changed: boolean;
+  hasUnsavedInFlightChanges: boolean;
+}
+
+/**
+ * Reconcile async sync results against live local documents so typing or creating notes
+ * while a GitHub network request is in flight is NEVER rolled back or stripped of cursor focus.
+ */
+export function reconcileSyncedDocsWithLiveLocal(params: {
+  snapshotDocs: NoteDocument[];
+  syncedDocs: NoteDocument[];
+  liveLocalDocs: NoteDocument[];
+  liveDeletedIds?: string[];
+}): ReconcileSyncedDocsResult {
+  const { snapshotDocs, syncedDocs, liveLocalDocs, liveDeletedIds = [] } = params;
+
+  const snapshotById = new Map(snapshotDocs.map((d) => [d.id, d]));
+  const snapshotFpById = new Map(snapshotDocs.map((d) => [d.id, getDocumentFingerprint(d)]));
+  const liveById = new Map(liveLocalDocs.map((d) => [d.id, d]));
+  const liveDeletedSet = new Set(liveDeletedIds);
+
+  let hasUnsavedInFlightChanges = false;
+  let anyDocReplacedOrAdded = false;
+  const resolvedById = new Map<string, NoteDocument>();
+  const addedRemoteDocs: NoteDocument[] = [];
+
+  for (const syncedDoc of syncedDocs) {
+    if (liveDeletedSet.has(syncedDoc.id)) {
+      hasUnsavedInFlightChanges = true;
+      continue;
+    }
+
+    const liveDoc = liveById.get(syncedDoc.id);
+    if (!liveDoc) {
+      // Brand-new doc pulled from remote or newly generated conflict copy
+      resolvedById.set(syncedDoc.id, syncedDoc);
+      addedRemoteDocs.push(syncedDoc);
+      anyDocReplacedOrAdded = true;
+      continue;
+    }
+
+    const liveFp = getDocumentFingerprint(liveDoc);
+    const snapshotFp = snapshotFpById.get(syncedDoc.id);
+    const modifiedInFlight = snapshotFp !== undefined && liveFp !== snapshotFp;
+
+    if (modifiedInFlight) {
+      // User kept typing while sync was in flight -> keep exact live doc object untouched!
+      resolvedById.set(liveDoc.id, liveDoc);
+      hasUnsavedInFlightChanges = true;
+      continue;
+    }
+
+    if (liveFp === getDocumentFingerprint(syncedDoc)) {
+      // Semantically identical (pure push / skip) -> keep exact live doc ref (preserves node IDs & focus!)
+      resolvedById.set(liveDoc.id, liveDoc);
+      continue;
+    }
+
+    // Remote genuinely changed while local was untouched -> apply pulled doc while preserving matching node IDs
+    resolvedById.set(syncedDoc.id, {
+      ...syncedDoc,
+      nodes: preserveMatchingNodeIds(liveDoc.nodes, syncedDoc.nodes),
+    });
+    anyDocReplacedOrAdded = true;
+  }
+
+  // Preserve any brand-new local docs created while sync was in flight
+  const newInFlightLocalDocs: NoteDocument[] = [];
+  for (const liveDoc of liveLocalDocs) {
+    if (!snapshotById.has(liveDoc.id) && !resolvedById.has(liveDoc.id)) {
+      resolvedById.set(liveDoc.id, liveDoc);
+      newInFlightLocalDocs.push(liveDoc);
+      hasUnsavedInFlightChanges = true;
+    }
+  }
+
+  // Check if any previously existing live doc was legitimately deleted remotely
+  const removedCount = liveLocalDocs.filter(
+    (d) => snapshotById.has(d.id) && !resolvedById.has(d.id),
+  ).length;
+
+  if (!anyDocReplacedOrAdded && removedCount === 0) {
+    return {
+      docs: liveLocalDocs,
+      changed: false,
+      hasUnsavedInFlightChanges,
+    };
+  }
+
+  // Preserve stable local ordering for untouched/updated docs; prepend newly created local & remote docs
+  const ordered: NoteDocument[] = [];
+  const seen = new Set<string>();
+
+  for (const d of [...newInFlightLocalDocs, ...addedRemoteDocs]) {
+    if (!seen.has(d.id)) {
+      seen.add(d.id);
+      ordered.push(d);
+    }
+  }
+  for (const liveDoc of liveLocalDocs) {
+    const resolved = resolvedById.get(liveDoc.id);
+    if (resolved && !seen.has(resolved.id)) {
+      seen.add(resolved.id);
+      ordered.push(resolved);
+    }
+  }
+
+  return {
+    docs: ordered,
+    changed: true,
+    hasUnsavedInFlightChanges,
   };
 }
